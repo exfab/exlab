@@ -134,6 +134,7 @@ module Plate = struct
   type create = {
     name : string;
     plate_format : Exlab_core.Types.plate_format;
+    container_type : Exlab_core.Types.container_type option; [@yojson.option]
     project_id : int;
     product_id : int option; [@yojson.option]
     category : string option; [@yojson.option]
@@ -144,6 +145,7 @@ module Plate = struct
     name : string option; [@yojson.option]
     status : Exlab_core.Types.entity_status option; [@yojson.option]
     product_id : int option; [@yojson.option]
+    container_type : Exlab_core.Types.container_type option; [@yojson.option]
   }
   [@@deriving yojson]
 
@@ -210,10 +212,11 @@ module Plate = struct
   (* A list of all supported plate formats. *)
   let all_formats =
     [
-      ( Exlab_core.Types.Well_24,
-        Exlab_core.Types.Well_48,
-        Exlab_core.Types.Well_96,
-        Exlab_core.Types.Well_384 );
+      Exlab_core.Types.Well_1;
+      Exlab_core.Types.Well_24;
+      Exlab_core.Types.Well_48;
+      Exlab_core.Types.Well_96;
+      Exlab_core.Types.Well_384;
     ]
 end
 
@@ -704,6 +707,130 @@ module StorageConnections = struct
     clear_gcs : bool; [@default false]
     s3 : s3_update option; [@yojson.option]
     clear_s3 : bool; [@default false]
+  }
+  [@@deriving yojson]
+end
+
+(** {1 PhysicalStorage}
+    DTOs for hierarchical physical storage units, container placements, and
+    1-step cryovial creation. *)
+module PhysicalStorage = struct
+  type unit_create = {
+    name : string;
+    unit_type : Exlab_core.Types.storage_unit_type;
+    parent_id : int option; [@default None]
+    parent_slot : string option; [@default None]
+    layout_kind : Exlab_core.Types.storage_layout_kind;
+        [@default Exlab_core.Types.Unslotted]
+    layout_rows : int option; [@default None]
+    layout_cols : int option; [@default None]
+    notes : string option; [@default None]
+    metadata : Exlab_core.Types.json option; [@default None]
+  }
+  [@@deriving yojson]
+
+  type unit_update = {
+    name : string;
+    unit_type : Exlab_core.Types.storage_unit_type;
+    parent_id : int option; [@default None]
+    parent_slot : string option; [@default None]
+    layout_kind : Exlab_core.Types.storage_layout_kind;
+        [@default Exlab_core.Types.Unslotted]
+    layout_rows : int option; [@default None]
+    layout_cols : int option; [@default None]
+    notes : string option; [@default None]
+    metadata : Exlab_core.Types.json option; [@default None]
+  }
+  [@@deriving yojson]
+
+  type unit_summary = {
+    unit : Exlab_core.Types.storage_unit;
+    path : Exlab_core.Types.storage_path_node list;
+    path_string : string;
+    child_count : int;
+    plate_count : int;
+  }
+  [@@deriving yojson]
+
+  type unit_list_response = { data : unit_summary list; count : int }
+  [@@deriving yojson]
+
+  type slot_occupant = {
+    slot : string option;
+    occupied : bool;
+    redacted : bool;
+    location_id : int option;
+    plate_id : int option;
+    plate_short_id : string option;
+    plate_name : string option;
+    project_id : int option;
+    container_type : Exlab_core.Types.container_type option;
+    plate_format : Exlab_core.Types.plate_format option;
+    sample_count : int option;
+    notes : string option;
+  }
+  [@@deriving yojson]
+
+  type unit_detailed = {
+    unit : Exlab_core.Types.storage_unit;
+    path : Exlab_core.Types.storage_path_node list;
+    path_string : string;
+    children : Exlab_core.Types.storage_unit list;
+    placements : slot_occupant list;
+  }
+  [@@deriving yojson]
+
+  type place_request = {
+    storage_unit_id : int option; [@default None]
+    storage_unit_identifier : string option; [@default None]
+    slot : string option; [@default None]
+    notes : string option; [@default None]
+    metadata : Exlab_core.Types.json option; [@default None]
+  }
+  [@@deriving yojson]
+
+  type placement_response = {
+    location : Exlab_core.Types.storage_location;
+    unit : Exlab_core.Types.storage_unit;
+    path : Exlab_core.Types.storage_path_node list;
+    path_string : string;
+  }
+  [@@deriving yojson]
+
+  type plate_storage_response = { placement : placement_response option }
+  [@@deriving yojson]
+
+  type inventory_entry = {
+    location : Exlab_core.Types.storage_location;
+    plate : Exlab_core.Types.plate;
+    unit : Exlab_core.Types.storage_unit;
+    path : Exlab_core.Types.storage_path_node list;
+    path_string : string;
+    sample_count : int;
+  }
+  [@@deriving yojson]
+
+  type inventory_list_response = { data : inventory_entry list; count : int }
+  [@@deriving yojson]
+
+  type sample_storage_list_response = {
+    data : Exlab_core.Types.sample_storage_entry list;
+    count : int;
+  }
+  [@@deriving yojson]
+
+  type create_cryovial_request = {
+    name : string option; [@default None]
+    storage_unit_id : int option; [@default None]
+    storage_unit_identifier : string option; [@default None]
+    slot : string option; [@default None]
+    notes : string option; [@default None]
+  }
+  [@@deriving yojson]
+
+  type create_cryovial_response = {
+    plate : Exlab_core.Types.plate;
+    storage : placement_response option;
   }
   [@@deriving yojson]
 end

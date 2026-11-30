@@ -34,6 +34,8 @@ tags:
     description: Links between strains and external databases
   - name: Analysis Runs
     description: Vendor-neutral versioned computational analysis runs, signed artifact downloads (HTTPS, GCS, S3/MinIO), and plate media
+  - name: Physical Storage
+    description: Hierarchical barcoded storage units (Lab, Freezer, Shelf, Rack, Box), arrayed container placements, and 1-step cryovial storage
 paths:
   /projects:
     get:
@@ -2672,6 +2674,281 @@ paths:
         '404':
           description: Plate not found or project has no canonical analysis run
 
+  /storage-units:
+    get:
+      tags:
+        - Physical Storage
+      summary: List physical storage units
+      parameters:
+        - in: query
+          name: unit_type
+          schema:
+            type: string
+            enum: [Lab, Freezer, Shelf, Rack, Box]
+        - in: query
+          name: parent_id
+          schema:
+            type: string
+          description: Filter by parent storage unit ID or `root` for top-level units.
+      responses:
+        '200':
+          description: List of storage units with ancestor paths and occupancy counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StorageUnitSummary'
+                  count:
+                    type: integer
+    post:
+      tags:
+        - Physical Storage
+      summary: Create a physical storage unit
+      description: Any authenticated user can create Freezer, Shelf, Rack, or Box units. Creating a top-level Lab requires Admin or Lab Manager role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StorageUnitCreate'
+      responses:
+        '201':
+          description: Created storage unit with generated LOC-XXXX short_id
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageUnit'
+        '400':
+          description: Invalid hierarchy, layout dimensions, or slot
+        '403':
+          description: Insufficient role to create a Lab unit
+        '409':
+          description: Parent slot already occupied
+
+  /storage-units/{identifier}:
+    get:
+      tags:
+        - Physical Storage
+      summary: Get storage unit details, child units, and slot occupancy
+      parameters:
+        - in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+          description: Storage unit numeric ID, UUID, or LOC-XXXX short_id.
+      responses:
+        '200':
+          description: Detailed unit view with ancestor path, child units, and slot placements (unauthorized projects are redacted while still marking slots occupied)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageUnitDetailed'
+        '404':
+          description: Storage unit not found
+    put:
+      tags:
+        - Physical Storage
+      summary: Update, move, or resize a physical storage unit
+      parameters:
+        - in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StorageUnitCreate'
+      responses:
+        '200':
+          description: Updated storage unit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageUnit'
+        '400':
+          description: Invalid hierarchy, cycle, or layout
+        '403':
+          description: Insufficient role to modify a Lab unit
+        '409':
+          description: Parent slot collision or existing children/containers conflict with new layout
+    delete:
+      tags:
+        - Physical Storage
+      summary: Delete an empty storage unit (Admin / Lab Manager only)
+      parameters:
+        - in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          description: Insufficient role
+        '409':
+          description: Unit still contains child units or stored containers
+
+  /plates/{identifier}/storage:
+    get:
+      tags:
+        - Physical Storage
+      summary: Get physical storage placement for a plate or cryovial
+      parameters:
+        - in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Current storage placement (`placement: null` if unstored)
+    put:
+      tags:
+        - Physical Storage
+      summary: Store or move a plate or cryovial
+      parameters:
+        - in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoragePlaceRequest'
+      responses:
+        '200':
+          description: Stored or moved container placement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoragePlacementResponse'
+        '400':
+          description: Invalid slot or archived container
+        '409':
+          description: Slot already occupied
+    delete:
+      tags:
+        - Physical Storage
+      summary: Check out / remove a plate or cryovial from physical storage
+      parameters:
+        - in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Removed from storage
+
+  /samples/{identifier}/storage:
+    get:
+      tags:
+        - Physical Storage
+      summary: Locate all physical storage positions holding a sample
+      parameters:
+        - in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Freezer paths and slots for every stored plate or cryovial holding this sample
+
+  /samples/{identifier}/cryovials:
+    post:
+      tags:
+        - Physical Storage
+      summary: Atomically create a 1-well Cryovial for a sample and optionally store it
+      parameters:
+        - in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCryovialRequest'
+      responses:
+        '201':
+          description: Created 1-well Cryovial with sample assigned to A1 and optional storage placement
+        '409':
+          description: Requested storage slot is already occupied (transaction rolled back)
+
+  /strains/{identifier}/storage:
+    get:
+      tags:
+        - Physical Storage
+      summary: Locate all physical storage positions holding samples of a strain (project-scoped)
+      parameters:
+        - in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Freezer paths and slots for accessible stored plates or cryovials holding this strain
+
+  /projects/{identifier}/sample-storage:
+    get:
+      tags:
+        - Physical Storage
+      summary: Batch lookup of physical storage entries for all active samples in a project
+      parameters:
+        - in: path
+          name: identifier
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Sample storage entries across the project
+
+  /storage-locations:
+    get:
+      tags:
+        - Physical Storage
+      summary: Search and filter stored containers across freezers (project-scoped)
+      parameters:
+        - in: query
+          name: unit
+          schema:
+            type: string
+          description: Filter by ancestor storage unit ID or LOC-XXXX short_id (matches full subtree).
+        - in: query
+          name: project_id
+          schema:
+            type: string
+        - in: query
+          name: container_type
+          schema:
+            type: string
+            enum: [Plate, Cryovial]
+        - in: query
+          name: q
+          schema:
+            type: string
+          description: Free-text search across plate/cryovial IDs, names, storage paths, slots, sample IDs, and strains.
+      responses:
+        '200':
+          description: Matching stored containers
+
 components:
   schemas:
     Project:
@@ -2822,9 +3099,16 @@ components:
           type: string
         plate_format:
           type: string
+          enum: [1-well, 24-well, 48-well, 96-well, 384-well]
+        container_type:
+          type: string
+          enum: [Plate, Cryovial]
+          default: Plate
         status:
           type: string
           enum: [Pending, Active, Completed, Archived]
+        storage:
+          $ref: '#/components/schemas/PlateStorageSummary'
         category:
           type: string
         created_at:
@@ -2970,6 +3254,11 @@ components:
           type: string
         plate_format:
           type: string
+          enum: [1-well, 24-well, 48-well, 96-well, 384-well]
+        container_type:
+          type: string
+          enum: [Plate, Cryovial]
+          default: Plate
         project_id:
           type: integer
         product_id:
@@ -3798,5 +4087,222 @@ components:
         tool_name:
           type: string
           example: PhenoTypic
+        notes:
+          type: string
+
+    PlateStorageSummary:
+      type: object
+      properties:
+        storage_unit_id:
+          type: integer
+        storage_unit_short_id:
+          type: string
+          example: LOC-0004
+        storage_unit_name:
+          type: string
+        path:
+          type: string
+          example: ExFAB Lab › -80C Freezer 1 › Shelf 2 › Cryobox 4
+        short_path:
+          type: string
+          example: LOC-0001 / LOC-0002 / LOC-0003 / LOC-0004
+        slot:
+          type: string
+          example: B4
+
+    StoragePathNode:
+      type: object
+      properties:
+        id:
+          type: integer
+        short_id:
+          type: string
+        name:
+          type: string
+        unit_type:
+          type: string
+          enum: [Lab, Freezer, Shelf, Rack, Box]
+
+    StorageUnit:
+      type: object
+      properties:
+        id:
+          type: integer
+        uid:
+          type: string
+        short_id:
+          type: string
+          example: LOC-0001
+        name:
+          type: string
+        unit_type:
+          type: string
+          enum: [Lab, Freezer, Shelf, Rack, Box]
+        parent_id:
+          type: integer
+        parent_slot:
+          type: string
+        layout_kind:
+          type: string
+          enum: [Unslotted, Grid, Stack]
+        layout_rows:
+          type: integer
+        layout_cols:
+          type: integer
+        notes:
+          type: string
+        metadata:
+          type: object
+        created_at:
+          type: number
+        updated_at:
+          type: number
+
+    StorageUnitCreate:
+      type: object
+      required:
+        - name
+        - unit_type
+      properties:
+        name:
+          type: string
+        unit_type:
+          type: string
+          enum: [Lab, Freezer, Shelf, Rack, Box]
+        parent_id:
+          type: integer
+        parent_slot:
+          type: string
+        layout_kind:
+          type: string
+          enum: [Unslotted, Grid, Stack]
+          default: Unslotted
+        layout_rows:
+          type: integer
+        layout_cols:
+          type: integer
+        notes:
+          type: string
+        metadata:
+          type: object
+
+    StorageUnitSummary:
+      type: object
+      properties:
+        unit:
+          $ref: '#/components/schemas/StorageUnit'
+        path:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoragePathNode'
+        path_string:
+          type: string
+        child_count:
+          type: integer
+        plate_count:
+          type: integer
+
+    StorageSlotOccupant:
+      type: object
+      properties:
+        slot:
+          type: string
+          nullable: true
+        occupied:
+          type: boolean
+        redacted:
+          type: boolean
+        location_id:
+          type: integer
+          nullable: true
+        plate_id:
+          type: integer
+          nullable: true
+        plate_short_id:
+          type: string
+          nullable: true
+        plate_name:
+          type: string
+          nullable: true
+        project_id:
+          type: integer
+          nullable: true
+        container_type:
+          type: string
+          enum: [Plate, Cryovial]
+          nullable: true
+        plate_format:
+          type: string
+          nullable: true
+        sample_count:
+          type: integer
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+
+    StorageUnitDetailed:
+      type: object
+      properties:
+        unit:
+          $ref: '#/components/schemas/StorageUnit'
+        path:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoragePathNode'
+        path_string:
+          type: string
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/StorageUnit'
+        placements:
+          type: array
+          items:
+            $ref: '#/components/schemas/StorageSlotOccupant'
+
+    StoragePlaceRequest:
+      type: object
+      properties:
+        storage_unit_id:
+          type: integer
+        storage_unit_identifier:
+          type: string
+          example: LOC-0004
+        slot:
+          type: string
+          example: B4
+        notes:
+          type: string
+        metadata:
+          type: object
+
+    StoragePlacementResponse:
+      type: object
+      properties:
+        location:
+          type: object
+        unit:
+          $ref: '#/components/schemas/StorageUnit'
+        path:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoragePathNode'
+        path_string:
+          type: string
+
+    CreateCryovialRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        storage_unit_id:
+          type: integer
+        storage_unit_identifier:
+          type: string
+          example: LOC-0004
+        slot:
+          type: string
+          example: B4
         notes:
           type: string

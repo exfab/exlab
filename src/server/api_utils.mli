@@ -6,6 +6,7 @@ module StringSet : Set.S with type elt = string
 type api_error =
   [ Caqti_error.t
   | `Bad_Request of string
+  | `Conflict of string
   | `Forbidden of string
   | `Internal_Server_Error of string
   | `Msg of string
@@ -112,6 +113,13 @@ val find_community_by_identifier :
 val find_user_by_identifier :
   string ->
   ( Exlab_core.Types.user,
+    [> Caqti_error.t | `Bad_Request of string | `Not_Found of string ] )
+  result
+  Lwt.t
+
+val find_storage_unit_by_identifier :
+  string ->
+  ( Exlab_core.Types.storage_unit,
     [> Caqti_error.t | `Bad_Request of string | `Not_Found of string ] )
   result
   Lwt.t

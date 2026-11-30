@@ -26,6 +26,7 @@ open Lwt_result.Syntax
 type api_error =
   [ Caqti_error.t
   | `Bad_Request of string
+  | `Conflict of string
   | `Forbidden of string
   | `Internal_Server_Error of string
   | `Msg of string
@@ -116,6 +117,7 @@ let respond_with_error error =
   in
   match error with
   | `Bad_Request msg | `Msg msg -> json_err ~status:`Bad_Request msg
+  | `Conflict msg -> json_err ~status:`Conflict msg
   | `Not_Found msg -> json_err ~status:`Not_Found msg
   | `Unauthorized msg -> json_err ~status:`Unauthorized msg
   | `Forbidden msg -> json_err ~status:`Forbidden msg
@@ -309,6 +311,14 @@ let find_community_by_identifier identifier =
 let find_user_by_identifier identifier =
   find_resource_by_identifier identifier ~get_by_id:Storage.User.get_by_id
     ~get_by_short_id:Storage.User.get_by_email "User"
+
+(** Specialized lookup for Physical Storage Units. See
+    {!find_resource_by_identifier}. *)
+let find_storage_unit_by_identifier identifier =
+  find_resource_by_identifier identifier
+    ~get_by_id:Storage.Storage_unit.get_by_id
+    ~get_by_uid:Storage.Storage_unit.get_by_uid
+    ~get_by_short_id:Storage.Storage_unit.get_by_short_id "Storage Unit"
 
 let load_metadata_template key =
   let* setting_opt = Storage.Setting.get_by_key key in

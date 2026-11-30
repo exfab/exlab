@@ -20,4 +20,5 @@ let () =
       @ Test_api_result_update.suite @ Test_api_dashboard.suite
       @ Test_api_setting.suite @ Test_api_transfer_map.suite
       @ Test_api_community.suite @ Test_api_lookup.suite
-      @ Test_api_analysis_runs.suite (* @ Test_api_bulk_sample.suite *))
+      @ Test_api_analysis_runs.suite
+      @ Test_api_storage.suite (* @ Test_api_bulk_sample.suite *))
