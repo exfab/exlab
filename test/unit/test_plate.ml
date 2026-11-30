@@ -13,7 +13,9 @@ let make_dummy_plate () : plate =
     project_id = 1;
     product_id = Some 99;
     plate_format = Well_96;
+    container_type = Plate_container;
     status = Active;
+    storage = None;
     created_at = 1000.0;
     updated_at = 2000.0;
   }
@@ -40,6 +42,7 @@ let test_generate_well_coordinates () =
       ("Correct number of wells for " ^ string_of_plate_format format)
       expected_count (List.length coords)
   in
+  check_count Well_1 1;
   check_count Well_24 24;
   check_count Well_48 48;
   check_count Well_96 96;
@@ -126,6 +129,10 @@ let test_coordinate_of_index () =
           (Printf.sprintf "Should have failed for index %d, but got %s" idx s)
     | Error _ -> Alcotest.(check pass) "Correctly failed" true true
   in
+
+  (* 1-Well Cryovial (1 Row [A] x 1 Col) *)
+  check_case Well_1 1 "A1";
+  check_fail Well_1 2;
 
   (* 24-Well Plate (4 Rows [A-D] x 6 Cols) *)
   check_case Well_24 1 "A1";
@@ -236,7 +243,9 @@ let test_index_of_coordinate () =
   check_fail Well_96 ""
 
 let test_coordinate_index_roundtrip () =
-  let formats = [ Exlab_core.Types.Well_24; Well_48; Well_96; Well_384 ] in
+  let formats =
+    [ Exlab_core.Types.Well_1; Well_24; Well_48; Well_96; Well_384 ]
+  in
 
   List.iter
     (fun format ->

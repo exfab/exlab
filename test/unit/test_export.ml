@@ -662,7 +662,9 @@ let test_longitudinal_matrix_data () =
         project_id = 1;
         product_id = None;
         plate_format = Well_96;
+        container_type = Plate_container;
         status = Active;
+        storage = None;
         created_at = 0.0;
         updated_at = 0.0;
       };
@@ -962,7 +964,9 @@ let test_longitudinal_matrix_plate_results () =
         project_id = 1;
         product_id = None;
         plate_format = Well_96;
+        container_type = Plate_container;
         status = Active;
+        storage = None;
         created_at = 0.0;
         updated_at = 0.0;
       };
@@ -1125,7 +1129,9 @@ let test_longitudinal_matrix_multiple_plates () =
         project_id = 1;
         product_id = None;
         plate_format = Well_96;
+        container_type = Plate_container;
         status = Active;
+        storage = None;
         created_at = 0.0;
         updated_at = 0.0;
       };
@@ -1137,7 +1143,9 @@ let test_longitudinal_matrix_multiple_plates () =
         project_id = 1;
         product_id = None;
         plate_format = Well_96;
+        container_type = Plate_container;
         status = Active;
+        storage = None;
         created_at = 0.0;
         updated_at = 0.0;
       };
@@ -1306,7 +1314,9 @@ let test_longitudinal_matrix_multiple_plates_with_distinct_plate_results () =
         project_id = 1;
         product_id = None;
         plate_format = Well_96;
+        container_type = Plate_container;
         status = Active;
+        storage = None;
         created_at = 0.0;
         updated_at = 0.0;
       };
@@ -1318,7 +1328,9 @@ let test_longitudinal_matrix_multiple_plates_with_distinct_plate_results () =
         project_id = 1;
         product_id = None;
         plate_format = Well_96;
+        container_type = Plate_container;
         status = Active;
+        storage = None;
         created_at = 0.0;
         updated_at = 0.0;
       };
@@ -1523,7 +1535,9 @@ let test_plates_to_csv_natural_sort () =
       project_id = 1;
       product_id = None;
       plate_format = Well_96;
+      container_type = Plate_container;
       status = Active;
+      storage = None;
       created_at = 0.0;
       updated_at = 0.0;
     }
@@ -1537,9 +1551,11 @@ let test_plates_to_csv_natural_sort () =
     ]
   in
   let expected_csv =
-    "ID,Short ID,Name,Format,Project ID\n" ^ "1,P-2-0001,Plate 1,96-well,1\n"
-    ^ "2,P-2-9999,Plate 2,96-well,1\n" ^ "3,P-2-10000,Plate 3,96-well,1\n"
-    ^ "4,P-10-0001,Plate 4,96-well,1\n"
+    "ID,Short ID,Name,Format,Container Type,Project ID,Storage\n"
+    ^ "1,P-2-0001,Plate 1,96-well,Plate,1,\n"
+    ^ "2,P-2-9999,Plate 2,96-well,Plate,1,\n"
+    ^ "3,P-2-10000,Plate 3,96-well,Plate,1,\n"
+    ^ "4,P-10-0001,Plate 4,96-well,Plate,1,\n"
   in
   Alcotest.(check string)
     "plates_to_csv sorts naturally by short_id" expected_csv

@@ -14,6 +14,7 @@ let validate_name name =
   | Some trimmed -> Ok trimmed
 
 let get_plate_dimensions = function
+  | Well_1 -> (1, 1)
   | Well_24 -> (4, 6)
   | Well_48 -> (6, 8)
   | Well_96 -> (8, 12)

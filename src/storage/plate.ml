@@ -8,43 +8,38 @@ open Caqti_type.Std
 (* Helpers *)
 
 let select_fields =
-  "id, uid, short_id, name, project_id, product_id, plate_format, status, \
-   created_at, updated_at"
+  "id, uid, short_id, name, project_id, product_id, plate_format, \
+   container_type, status, created_at, updated_at"
 
 let plate_t =
   let encode (p : Exlab_core.Types.plate) =
     Ok
-      ( p.id,
-        p.uid,
-        p.short_id,
-        p.name,
-        p.project_id,
-        p.product_id,
-        string_of_plate_format p.plate_format,
-        string_of_entity_status p.status,
-        p.created_at,
-        p.updated_at )
+      ( (p.id, p.uid, p.short_id, p.name, p.project_id, p.product_id),
+        ( string_of_plate_format p.plate_format,
+          string_of_container_type p.container_type,
+          string_of_entity_status p.status,
+          p.created_at,
+          p.updated_at ) )
   in
   let decode
-      ( id,
-        uid,
-        short_id,
-        name,
-        project_id,
-        product_id,
-        plate_format_str,
-        status_str,
-        created_at,
-        updated_at ) =
+      ( (id, uid, short_id, name, project_id, product_id),
+        ( plate_format_str,
+          container_type_str,
+          status_str,
+          created_at,
+          updated_at ) ) =
     match
       ( plate_format_of_string plate_format_str,
+        container_type_of_string container_type_str,
         entity_status_of_string status_str )
     with
-    | Ok plate_format, Ok status ->
+    | Ok plate_format, Ok container_type, Ok status ->
         Ok
           ({
              plate_format;
+             container_type;
              status;
+             storage = None;
              id;
              uid;
              short_id;
@@ -55,13 +50,18 @@ let plate_t =
              updated_at;
            }
             : Exlab_core.Types.plate)
-    | Error _, _ ->
+    | Error _, _, _ ->
         Error (Printf.sprintf "Invalid plate format in DB: %s" plate_format_str)
-    | _, Error _ ->
+    | _, Error _, _ ->
+        Error
+          (Printf.sprintf "Invalid container_type in DB: %s" container_type_str)
+    | _, _, Error _ ->
         Error (Printf.sprintf "Invalid plate status in DB: %s" status_str)
   in
   let rep =
-    t10 int string string string int (option int) string string float float
+    t2
+      (t6 int string string string int (option int))
+      (t5 string string string float float)
   in
   Caqti_type.custom ~encode ~decode rep
 
@@ -74,17 +74,17 @@ let get_all_query =
 let get_all_for_user_query =
   (int ->* plate_t)
     "SELECT p.id, p.uid, p.short_id, p.name, p.project_id, p.product_id, \
-     p.plate_format, p.status, p.created_at, p.updated_at FROM plates p INNER \
-     JOIN project_users pu ON p.project_id = pu.project_id WHERE pu.user_id = \
-     ?"
+     p.plate_format, p.container_type, p.status, p.created_at, p.updated_at \
+     FROM plates p INNER JOIN project_users pu ON p.project_id = pu.project_id \
+     WHERE pu.user_id = ?"
 
 (* POST a new plate *)
 let add_query =
-  (t7 string string int (option int) string string float ->! plate_t)
+  (t8 string string int (option int) string string string float ->! plate_t)
     (Printf.sprintf
        "INSERT INTO plates (uid, short_id, project_id, product_id, name, \
-        plate_format, created_at)\n\
-       \        VALUES (?, ?, ?, ?, ?, ?, ?)\n\
+        plate_format, container_type, created_at)\n\
+       \        VALUES (?, ?, ?, ?, ?, ?, ?, ?)\n\
        \        RETURNING %s"
        select_fields)
 
@@ -125,11 +125,66 @@ let archive_query =
   (int ->. unit) "UPDATE plates SET status = 'Archived' WHERE id = ?"
 
 let update_query =
-  (t4 string string (option int) int ->! plate_t)
+  (t5 string string (option int) string int ->! plate_t)
     (Printf.sprintf
-       "UPDATE plates SET name = ?, status = ?, product_id = ? WHERE id = ? \
-        RETURNING %s"
+       "UPDATE plates SET name = ?, status = ?, product_id = ?, container_type \
+        = ? WHERE id = ? RETURNING %s"
        select_fields)
+
+let delete_storage_location_query =
+  (int ->. unit) "DELETE FROM storage_locations WHERE plate_id = ?"
+
+let get_storage_locations_for_plates_query =
+  (string ->* t3 int int (option string))
+    "SELECT plate_id, storage_unit_id, slot FROM storage_locations WHERE \
+     plate_id = ANY(?::int[])"
+
+let attach_storage_summaries (module Conn : Caqti_lwt.CONNECTION)
+    (plates : plate list) =
+  match plates with
+  | [] -> Lwt_result.return []
+  | _ ->
+      let plate_ids = List.map (fun (p : plate) -> p.id) plates in
+      let ids_param = Utils.pg_array_string_of_ints plate_ids in
+      let* loc_rows =
+        Conn.collect_list get_storage_locations_for_plates_query ids_param
+      in
+      if loc_rows = [] then Lwt_result.return plates
+      else
+        let* paths_map = Storage_unit.get_all_paths_map_tx (module Conn) in
+        let summary_by_plate = Hashtbl.create (List.length loc_rows) in
+        List.iter
+          (fun (plate_id, unit_id, slot) ->
+            match Hashtbl.find_opt paths_map unit_id with
+            | Some ((u : storage_unit), path_nodes, path_str) ->
+                let summary : plate_storage_summary =
+                  {
+                    storage_unit_id = u.id;
+                    storage_unit_short_id = u.short_id;
+                    storage_unit_name = u.name;
+                    path = path_str;
+                    short_path =
+                      Exlab_core.Storage_location.format_short_path path_nodes;
+                    slot;
+                  }
+                in
+                Hashtbl.replace summary_by_plate plate_id summary
+            | None -> ())
+          loc_rows;
+        Lwt_result.return
+          (List.map
+             (fun (p : plate) ->
+               { p with storage = Hashtbl.find_opt summary_by_plate p.id })
+             plates)
+
+let attach_storage_summary_opt (module Conn : Caqti_lwt.CONNECTION) plate_opt =
+  match plate_opt with
+  | None -> Lwt_result.return None
+  | Some p -> (
+      let* enriched = attach_storage_summaries (module Conn) [ p ] in
+      match enriched with
+      | [ p' ] -> Lwt_result.return (Some p')
+      | _ -> Lwt_result.return (Some p))
 
 let delete_by_id_query = (int ->. unit) "DELETE FROM plates WHERE id = ?"
 
@@ -142,12 +197,14 @@ let max_remaining_plate_seq_query =
 
 (** [create conn ?seq ?category ~name ~project_id ~product_id ~plate_format]
     creates a plate within a transaction. *)
-let create (module Conn : Caqti_lwt.CONNECTION) ?seq ?category ~name ~project_id
-    ~product_id ~(plate_format : plate_format) () =
+let create (module Conn : Caqti_lwt.CONNECTION) ?seq ?category
+    ?(container_type = Plate_container) ~name ~project_id ~product_id
+    ~(plate_format : plate_format) () =
   let open Exlab_core.Plate in
   let uid = Utils.make_uuid () in
   let created_at = Unix.time () in
   let plate_format_str = string_of_plate_format plate_format in
+  let container_type_str = string_of_container_type container_type in
 
   let* seq =
     match seq with
@@ -165,7 +222,14 @@ let create (module Conn : Caqti_lwt.CONNECTION) ?seq ?category ~name ~project_id
   (* Generate the plate row in the plate table *)
   let* plate =
     Conn.find add_query
-      (uid, short_id, project_id, product_id, name, plate_format_str, created_at)
+      ( uid,
+        short_id,
+        project_id,
+        product_id,
+        name,
+        plate_format_str,
+        container_type_str,
+        created_at )
   in
   let id = plate.id in
 
@@ -197,8 +261,8 @@ module CoordSet = Set.Make (String)
 
 (** [create_many_with_layouts ?category ~project_id ~plate_format plates]
     creates multiple plates and layouts transactionally. *)
-let create_many_with_layouts ?category ~project_id ~plate_format
-    (plates : create_plate_with_layout list) =
+let create_many_with_layouts ?category ?(container_type = Plate_container)
+    ~project_id ~plate_format (plates : create_plate_with_layout list) =
   Db.transaction (fun (module Conn : Caqti_lwt.CONNECTION) ->
       let open Lwt_result.Syntax in
       (* 1. Fetch all required samples upfront *)
@@ -289,7 +353,7 @@ let create_many_with_layouts ?category ~project_id ~plate_format
                 let* new_plate =
                   create
                     (module Conn)
-                    ~seq ?category ~name:p_data.name ~project_id
+                    ~seq ?category ~container_type ~name:p_data.name ~project_id
                     ~product_id:None ~plate_format ()
                 in
 
@@ -346,48 +410,48 @@ let find (module Conn : Caqti_lwt.CONNECTION) plate_id =
 
 (** [add ?category ~name ~project_id ~product_id ~plate_format] creates a new
     plate. *)
-let add ?category ~name ~project_id ~product_id ~(plate_format : plate_format)
-    () =
+let add ?category ?(container_type = Plate_container) ~name ~project_id
+    ~product_id ~(plate_format : plate_format) () =
   Db.transaction (fun (module Conn : Caqti_lwt.CONNECTION) ->
       create
         (module Conn)
-        ?category ~name ~project_id ~product_id ~plate_format ())
+        ?category ~container_type ~name ~project_id ~product_id ~plate_format ())
 
 (** [get_by_id id] retrieves a plate by its internal ID. *)
 let get_by_id id =
   Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
       let* row = Conn.find_opt get_by_id_query id in
-      Lwt_result.return row)
+      attach_storage_summary_opt (module Conn) row)
 
 (** [get_by_uid uid] retrieves a plate by its UID. *)
 let get_by_uid uid =
   Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
       let* row = Conn.find_opt get_by_uid_query uid in
-      Lwt_result.return row)
+      attach_storage_summary_opt (module Conn) row)
 
 (** [get_by_short_id short_id] retrieves a plate by its short ID. *)
 let get_by_short_id short_id =
   Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
       let* row = Conn.find_opt get_by_short_id_query short_id in
-      Lwt_result.return row)
+      attach_storage_summary_opt (module Conn) row)
 
 (** [get_all ()] retrieves all plates. *)
 let get_all () =
   Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
       let* rows = Conn.collect_list get_all_query () in
-      Lwt_result.return rows)
+      attach_storage_summaries (module Conn) rows)
 
 (** [get_all_for_user user_id] retrieves all plates accessible to a user. *)
 let get_all_for_user user_id =
   Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
       let* rows = Conn.collect_list get_all_for_user_query user_id in
-      Lwt_result.return rows)
+      attach_storage_summaries (module Conn) rows)
 
 (** [get_by_project_id project_id] retrieves all plates for a given project. *)
 let get_by_project_id project_id =
   Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
       let* rows = Conn.collect_list get_by_project_id_query project_id in
-      Lwt_result.return rows)
+      attach_storage_summaries (module Conn) rows)
 
 (** [get_by_name_and_project ~name ~project_id] retrieves a plate by name within
     a project. *)
@@ -396,19 +460,39 @@ let get_by_name_and_project ~name ~project_id =
       let* row =
         Conn.find_opt get_by_name_and_project_query (name, project_id)
       in
-      Lwt_result.return row)
+      attach_storage_summary_opt (module Conn) row)
 
-(** [archive id] sets a plate's status to 'Archived'. *)
+(** [archive id] releases any physical storage slot and sets a plate's status to
+    'Archived'. *)
 let archive id =
-  Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
+  Db.transaction (fun (module Conn : Caqti_lwt.CONNECTION) ->
+      let* () = Conn.exec delete_storage_location_query id in
       Conn.exec archive_query id)
 
-(** [update ~id ~name ~status ~product_id ()] updates a plate's mutable fields.
-*)
-let update ~id ~name ~status ~product_id () =
+(** [update ~id ~name ~status ~product_id ?container_type ()] updates a plate's
+    mutable fields, releasing any physical storage slot when archiving. *)
+let update ~id ~name ~status ~product_id ?container_type () =
   let status_str = string_of_entity_status status in
-  Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
-      Conn.find update_query (name, status_str, product_id, id))
+  Db.transaction (fun (module Conn : Caqti_lwt.CONNECTION) ->
+      let* existing_opt = Conn.find_opt get_by_id_query id in
+      let next_ct =
+        match (container_type, existing_opt) with
+        | Some ct, _ -> ct
+        | None, Some existing -> existing.container_type
+        | None, None -> Plate_container
+      in
+      let* () =
+        if status = Archived then Conn.exec delete_storage_location_query id
+        else Lwt_result.return ()
+      in
+      let* updated =
+        Conn.find update_query
+          (name, status_str, product_id, string_of_container_type next_ct, id)
+      in
+      let* enriched = attach_storage_summaries (module Conn) [ updated ] in
+      match enriched with
+      | [ p ] -> Lwt_result.return p
+      | _ -> Lwt_result.return updated)
 
 (** [delete_permanent id] permanently deletes a plate (cascading its wells and
     plate-level result values) and rewinds the project's trailing plate sequence

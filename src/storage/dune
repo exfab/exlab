@@ -24,6 +24,8 @@
   project_user
   setting
   analysis_run
+  storage_unit
+  storage_location
   seed)
  (libraries
   exlab.core

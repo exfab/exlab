@@ -159,32 +159,26 @@ let plates_to_csv plates =
   let buffer = Buffer.create 1024 in
 
   (* Header *)
-  Buffer.add_string buffer "ID,Short ID,Name,Format,Project ID\n";
+  Buffer.add_string buffer
+    "ID,Short ID,Name,Format,Container Type,Project ID,Storage\n";
 
   List.iter
     (fun (plate : plate) ->
-      (* Write Plate ID *)
-      Buffer.add_string buffer (string_of_int plate.id);
-      Buffer.add_char buffer ',';
-
-      (* Write Short ID *)
-      Buffer.add_string buffer (escape_csv_field plate.short_id);
-      Buffer.add_char buffer ',';
-
-      (* Write Plate Name *)
-      Buffer.add_string buffer (escape_csv_field plate.name);
-      Buffer.add_char buffer ',';
-
-      (* Write Plate Format *)
-      Buffer.add_string buffer
-        (escape_csv_field (string_of_plate_format plate.plate_format));
-      Buffer.add_char buffer ',';
-
-      (* Write Project ID *)
-      Buffer.add_string buffer (string_of_int plate.project_id);
-
-      (* Write newline *)
-      Buffer.add_char buffer '\n')
+      let storage_str =
+        match plate.storage with
+        | None -> ""
+        | Some s -> (
+            match s.slot with
+            | Some slot -> Printf.sprintf "%s (%s)" s.path slot
+            | None -> s.path)
+      in
+      Printf.bprintf buffer "%d,%s,%s,%s,%s,%d,%s\n" plate.id
+        (escape_csv_field plate.short_id)
+        (escape_csv_field plate.name)
+        (escape_csv_field (string_of_plate_format plate.plate_format))
+        (escape_csv_field (string_of_container_type plate.container_type))
+        plate.project_id
+        (escape_csv_field storage_str))
     (sort_naturally_by (fun (p : plate) -> p.short_id) plates);
   Buffer.contents buffer
 

@@ -755,11 +755,12 @@ type product = {
 (** A product definition representing a catalog item (e.g., a specific brand of
     microwell plate). *)
 
-(** The physical layout format of a plate. *)
-type plate_format = Well_24 | Well_48 | Well_96 | Well_384
+(** The physical layout format of a plate or cryovial container. *)
+type plate_format = Well_1 | Well_24 | Well_48 | Well_96 | Well_384
 [@@deriving show, eq]
 
 let plate_format_of_string = function
+  | "1-well" -> Ok Well_1
   | "24-well" -> Ok Well_24
   | "48-well" -> Ok Well_48
   | "96-well" -> Ok Well_96
@@ -767,6 +768,7 @@ let plate_format_of_string = function
   | unknown -> Error ("Unknown plate format: " ^ unknown)
 
 let string_of_plate_format = function
+  | Well_1 -> "1-well"
   | Well_24 -> "24-well"
   | Well_48 -> "48-well"
   | Well_96 -> "96-well"
@@ -784,6 +786,43 @@ let plate_format_of_yojson json =
       Ppx_yojson_conv_lib.Yojson_conv.of_yojson_error
         "Invalid format: expected a string" json
 
+(** Physical container class for a plate record (multi-well plate or cryovial).
+*)
+type container_type = Plate_container | Cryovial [@@deriving show, eq]
+
+let string_of_container_type = function
+  | Plate_container -> "Plate"
+  | Cryovial -> "Cryovial"
+
+let container_type_of_string s =
+  match String_utils.find_canonical_ci s [ "Plate"; "Cryovial" ] with
+  | Some "Plate" -> Ok Plate_container
+  | Some "Cryovial" -> Ok Cryovial
+  | _ -> Error ("Unknown container_type: " ^ String.trim s)
+
+let yojson_of_container_type ct = `String (string_of_container_type ct)
+
+let container_type_of_yojson json =
+  match json with
+  | `String s -> (
+      match container_type_of_string s with
+      | Ok ct -> ct
+      | Error msg -> Ppx_yojson_conv_lib.Yojson_conv.of_yojson_error msg json)
+  | _ ->
+      Ppx_yojson_conv_lib.Yojson_conv.of_yojson_error
+        "Invalid format: expected a string for container_type" json
+
+type plate_storage_summary = {
+  storage_unit_id : int;
+  storage_unit_short_id : string;
+  storage_unit_name : string;
+  path : string;
+  short_path : string; [@default ""]
+  slot : string option; [@yojson.option]
+}
+[@@deriving yojson, show, eq]
+(** Lightweight physical storage summary attached to plate responses. *)
+
 type plate = {
   id : int;
   uid : string;
@@ -792,7 +831,9 @@ type plate = {
   project_id : int;
   product_id : int option; [@yojson.option]
   plate_format : plate_format;
+  container_type : container_type; [@default Plate_container]
   status : entity_status;
+  storage : plate_storage_summary option; [@yojson.option]
   created_at : float;
   updated_at : float;
 }
@@ -975,3 +1016,135 @@ type analysis_run = {
 [@@deriving yojson, show, eq]
 (** A versioned external analysis pipeline run linked to a project and external
     storage deliverables. *)
+
+(** {1 Physical Storage Hierarchy & Locations} *)
+
+(** Hierarchical level of a physical storage unit. *)
+type storage_unit_type = Lab | Freezer | Shelf | Rack | Box
+[@@deriving show, eq]
+
+let string_of_storage_unit_type = function
+  | Lab -> "Lab"
+  | Freezer -> "Freezer"
+  | Shelf -> "Shelf"
+  | Rack -> "Rack"
+  | Box -> "Box"
+
+let storage_unit_type_of_string s =
+  match
+    String_utils.find_canonical_ci s
+      [ "Lab"; "Freezer"; "Shelf"; "Rack"; "Box" ]
+  with
+  | Some "Lab" -> Ok Lab
+  | Some "Freezer" -> Ok Freezer
+  | Some "Shelf" -> Ok Shelf
+  | Some "Rack" -> Ok Rack
+  | Some "Box" -> Ok Box
+  | _ -> Error ("Unknown storage_unit_type: " ^ String.trim s)
+
+let yojson_of_storage_unit_type t = `String (string_of_storage_unit_type t)
+
+let storage_unit_type_of_yojson json =
+  match json with
+  | `String s -> (
+      match storage_unit_type_of_string s with
+      | Ok t -> t
+      | Error msg -> Ppx_yojson_conv_lib.Yojson_conv.of_yojson_error msg json)
+  | _ ->
+      Ppx_yojson_conv_lib.Yojson_conv.of_yojson_error
+        "Invalid format: expected a string for storage_unit_type" json
+
+(** Physical slot arrangement inside a storage unit. *)
+type storage_layout_kind = Unslotted | Grid | Stack [@@deriving show, eq]
+
+let string_of_storage_layout_kind = function
+  | Unslotted -> "Unslotted"
+  | Grid -> "Grid"
+  | Stack -> "Stack"
+
+let storage_layout_kind_of_string s =
+  match String_utils.find_canonical_ci s [ "Unslotted"; "Grid"; "Stack" ] with
+  | Some "Unslotted" -> Ok Unslotted
+  | Some "Grid" -> Ok Grid
+  | Some "Stack" -> Ok Stack
+  | _ -> Error ("Unknown storage_layout_kind: " ^ String.trim s)
+
+let yojson_of_storage_layout_kind k = `String (string_of_storage_layout_kind k)
+
+let storage_layout_kind_of_yojson json =
+  match json with
+  | `String s -> (
+      match storage_layout_kind_of_string s with
+      | Ok k -> k
+      | Error msg -> Ppx_yojson_conv_lib.Yojson_conv.of_yojson_error msg json)
+  | _ ->
+      Ppx_yojson_conv_lib.Yojson_conv.of_yojson_error
+        "Invalid format: expected a string for storage_layout_kind" json
+
+type storage_unit = {
+  id : int;
+  uid : string;
+  short_id : string;
+  name : string;
+  unit_type : storage_unit_type;
+  parent_id : int option; [@yojson.option]
+  parent_slot : string option; [@yojson.option]
+  layout_kind : storage_layout_kind; [@default Unslotted]
+  layout_rows : int option; [@yojson.option]
+  layout_cols : int option; [@yojson.option]
+  notes : string option; [@yojson.option]
+  metadata : json option; [@yojson.option]
+  created_at : float;
+  updated_at : float;
+}
+[@@deriving yojson, show, eq]
+(** A barcoded physical storage location (Lab, Freezer, Shelf, Rack, or Box). *)
+
+type storage_unit_template = {
+  name : string;
+  unit_type : storage_unit_type;
+  layout_kind : storage_layout_kind;
+  layout_rows : int option; [@yojson.option]
+  layout_cols : int option; [@yojson.option]
+}
+[@@deriving yojson, show, eq]
+(** Reusable geometry template for creating common racks, boxes, or shelves. *)
+
+type storage_location = {
+  id : int;
+  uid : string;
+  plate_id : int;
+  storage_unit_id : int;
+  slot : string option; [@yojson.option]
+  notes : string option; [@yojson.option]
+  metadata : json option; [@yojson.option]
+  created_at : float;
+  updated_at : float;
+}
+[@@deriving yojson, show, eq]
+(** Active physical placement of a plate or cryovial inside a storage unit. *)
+
+type storage_path_node = {
+  id : int;
+  short_id : string;
+  name : string;
+  unit_type : storage_unit_type;
+}
+[@@deriving yojson, show, eq]
+(** One ancestor node along a storage unit's breadcrumb path. *)
+
+type sample_storage_entry = {
+  sample_id : int;
+  sample_short_id : string;
+  plate_id : int;
+  plate_short_id : string;
+  plate_name : string;
+  container_type : container_type;
+  well_coordinate : string;
+  location : storage_location;
+  unit : storage_unit;
+  path : storage_path_node list;
+  path_string : string;
+}
+[@@deriving yojson, show, eq]
+(** Physical freezer location entry resolved for a sample or strain. *)
