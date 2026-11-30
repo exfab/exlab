@@ -26,6 +26,9 @@ function generateBackArrow(defaultUrl) {
     } else if (from === 'plate') {
       backUrl = `/plates/${contextId}`;
       backText = contextName ? `Back to ${contextName}` : 'Back to Plate';
+    } else if (from === 'storage-unit') {
+      backUrl = `/storage/${encodeURIComponent(contextId)}`;
+      backText = contextName ? `Back to ${contextName}` : 'Back to Storage Unit';
     }
   } else if (from === 'samples-list') {
     backUrl = '/samples';
@@ -33,9 +36,32 @@ function generateBackArrow(defaultUrl) {
   } else if (from === 'plates') {
     backUrl = '/plates';
     backText = 'Back to Plates';
+  } else if (from === 'storage') {
+    backUrl = '/storage';
+    backText = 'Back to Storage';
+  } else if (from === 'home') {
+    backUrl = '/home';
+    backText = 'Back to Home';
+  } else {
+    // Fall back to the actual previous in-app page if navigated without ?from=
+    const currentFull = window.location.pathname + window.location.search;
+    if (window._exlabPrevUrl && window._exlabPrevUrl !== currentFull && !window._exlabPrevUrl.startsWith('/login')) {
+      backUrl = window._exlabPrevUrl;
+    } else if (document.referrer) {
+      try {
+        const refUrl = new URL(document.referrer);
+        const refFull = refUrl.pathname + refUrl.search;
+        if (refUrl.origin === window.location.origin && refUrl.pathname !== window.location.pathname && !refUrl.pathname.startsWith('/login')) {
+          backUrl = refFull;
+        }
+      } catch (_e) {
+        // Ignore malformed referrer
+      }
+    }
   }
 
-  return `<a href="${backUrl}" class="back-arrow">← ${backText}</a>`;
+  const safeText = window.UIUtils ? UIUtils.escapeHTML(backText) : backText;
+  return `<a href="${backUrl}" class="back-arrow">← ${safeText}</a>`;
 }
 
 /* Theme toggle */
