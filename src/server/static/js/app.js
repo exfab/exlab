@@ -14,6 +14,7 @@ function loadHomePage(mainElement) {
     community: { label: "Community", emoji: "🌐" },
     product: { label: "Product", emoji: "📦" },
     result_definition: { label: "Data Definition", emoji: "📈" },
+    storage_unit: { label: "Storage Unit", emoji: "🧊" },
   };
 
   mainElement.innerHTML = `
@@ -40,6 +41,7 @@ function loadHomePage(mainElement) {
             <option value="community">Community</option>
             <option value="result_definition">Data Definition</option>
             <option value="product">Product</option>
+            <option value="storage_unit">Storage Unit</option>
           </select>
           <input
             type="text"
@@ -85,6 +87,7 @@ function loadHomePage(mainElement) {
             </div>
             <div class="home-action-links">
               <a href="/plates" class="button home-nav-link">Browse &amp; Plan Plates</a>
+              <a href="/storage" class="button secondary-button home-nav-link"><span class="emoji">🧊</span> Freezer Storage</a>
             </div>
           </div>
 
@@ -235,6 +238,11 @@ async function handleRouting() {
   }
 
   const path = window.location.pathname;
+  const currentFullUrl = path + window.location.search;
+  if (window._exlabCurrentUrl && window._exlabCurrentUrl !== currentFullUrl) {
+    window._exlabPrevUrl = window._exlabCurrentUrl;
+  }
+  window._exlabCurrentUrl = currentFullUrl;
   const body = document.body;
   let currentUser = null;
 
@@ -293,6 +301,7 @@ async function handleRouting() {
   const communityRouteMatch = path.match(/^\/communities\/([a-zA-Z0-9_.\-]+)$/);
   const platePlanRouteMatch = path.match(/^\/plates\/([a-zA-Z0-9_.\-]+)\/plan$/);
   const plateRouteMatch = path.match(/^\/plates\/([a-zA-Z0-9_.\-]+)$/);
+  const storageUnitRouteMatch = path.match(/^\/storage\/([a-zA-Z0-9_.\-]+)$/);
   const resultDefinitionRouteMatch = path.match(/^\/result-definitions\/([a-zA-Z0-9_.\-]+)$/);
 
   const productRouteMatch = path.match(/^\/products\/([a-zA-Z0-9_.\-]+)$/);
@@ -355,6 +364,11 @@ async function handleRouting() {
     await loadWellViewerPage(main, plateId);
   } else if (path.startsWith("/plates")) {
     await loadPlatesPage(main);
+  } else if (storageUnitRouteMatch) {
+    const unitId = storageUnitRouteMatch[1];
+    await loadStorageUnitDetailPage(main, unitId, currentUser);
+  } else if (path.startsWith("/storage")) {
+    await loadStoragePage(main, currentUser);
   } else if (path.startsWith("/products/new")) {
     await loadCreateProductPage(main);
 
