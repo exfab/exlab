@@ -23,7 +23,8 @@
   auth_routes
   lookup_routes
   http_client
-  analysis_run_routes)
+  analysis_run_routes
+  storage_location_routes)
  (libraries
   exlab.core
   exlab.storage

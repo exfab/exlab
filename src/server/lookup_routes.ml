@@ -141,6 +141,25 @@ let lookup_community q =
         ]
   | Error _ -> Lwt.return []
 
+let lookup_storage_unit q =
+  match%lwt Api_utils.find_storage_unit_by_identifier q with
+  | Ok (u : Core.Types.storage_unit) ->
+      let name =
+        Printf.sprintf "%s (%s)" u.name
+          (Core.Types.string_of_storage_unit_type u.unit_type)
+      in
+      Lwt.return
+        [
+          {
+            resource_type = "storage_unit";
+            id = u.id;
+            short_id = Some u.short_id;
+            name;
+            url = "/storage/" ^ u.short_id;
+          };
+        ]
+  | Error _ -> Lwt.return []
+
 let lookup_handler request =
   let open Lwt_result.Syntax in
   let q_opt = Api_utils.get_query_option request "q" in
@@ -166,6 +185,7 @@ let lookup_handler request =
                   lookup_community q;
                   lookup_product q;
                   lookup_result_definition q;
+                  lookup_storage_unit q;
                 ]
           | "sample" -> Ok [ lookup_sample ~user_id ~user_role q ]
           | "plate" -> Ok [ lookup_plate ~user_id ~user_role q ]
@@ -175,6 +195,8 @@ let lookup_handler request =
           | "product" -> Ok [ lookup_product q ]
           | "result_definition" | "result-definition" ->
               Ok [ lookup_result_definition q ]
+          | "storage_unit" | "storage-unit" | "storage" ->
+              Ok [ lookup_storage_unit q ]
           | _ -> Error (`Bad_Request ("Invalid lookup scope: " ^ scope))
         in
         match lookup_tasks_res with

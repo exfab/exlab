@@ -55,8 +55,8 @@ let create_plate_handler request =
       Auth.check_project_access ~user_id ~user_role ~project_id:req.project_id
     in
 
-    Storage.Plate.add ?category:req.category ~name:req.name
-      ~project_id:req.project_id ~product_id:req.product_id
+    Storage.Plate.add ?category:req.category ?container_type:req.container_type
+      ~name:req.name ~project_id:req.project_id ~product_id:req.product_id
       ~plate_format:req.plate_format ()
   in
 
@@ -368,6 +368,14 @@ let bulk_create_plates_csv_handler request =
         in
 
         let plate_category_str = Dream.query request "plate_type" in
+        let* container_type =
+          match Api_utils.get_query_option request "container_type" with
+          | None -> Lwt_result.return Core.Types.Plate_container
+          | Some raw -> (
+              match Core.Types.container_type_of_string raw with
+              | Ok ct -> Lwt_result.return ct
+              | Error msg -> Lwt_result.fail (`Bad_Request msg))
+        in
 
         let* create_items =
           Api_utils.parse_body_csv Decoders.bulk_plate_action_item request
@@ -412,7 +420,8 @@ let bulk_create_plates_csv_handler request =
         in
 
         Storage.Plate.create_many_with_layouts ?category:plate_category_str
-          ~project_id:project.id ~plate_format plates_with_layouts)
+          ~container_type ~project_id:project.id ~plate_format
+          plates_with_layouts)
   in
 
   Api_utils.handle_response ~status:`Created
@@ -557,7 +566,7 @@ let bulk_update_plate_layouts_handler request =
         (* Pre-validate sample category compliance for each plate *)
         let* () =
           Lwt_list.fold_left_s
-            (fun acc (existing_plate, layout_items) ->
+            (fun acc ((existing_plate : Core.Types.plate), layout_items) ->
               match acc with
               | Error e -> Lwt.return (Error e)
               | Ok () -> (
@@ -717,7 +726,7 @@ let update_plate_handler request =
           | None -> plate.product_id
         in
         Storage.Plate.update ~id:plate.id ~name:valid_name ~status:next_status
-          ~product_id:next_product_id ())
+          ~product_id:next_product_id ?container_type:req.container_type ())
   in
   Api_utils.handle_response ~serializer:Core.Types.yojson_of_plate result
 
