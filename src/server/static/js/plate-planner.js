@@ -158,7 +158,8 @@ async function loadPlatePlannerPage(mainElement, plateId) {
   function renderGrid(plate_format) {
     let rows, cols;
     wellGrid.className = 'planner-mode';
-    if (plate_format.startsWith('24')) { [rows, cols] = [4, 6]; wellGrid.classList.add('density-low'); }
+    if (plate_format === '1-well') { [rows, cols] = [1, 1]; wellGrid.classList.add('density-low'); }
+    else if (plate_format.startsWith('24')) { [rows, cols] = [4, 6]; wellGrid.classList.add('density-low'); }
     else if (plate_format.startsWith('48')) { [rows, cols] = [6, 8]; wellGrid.classList.add('density-low'); }
     else if (plate_format.startsWith('96')) { [rows, cols] = [8, 12]; wellGrid.classList.add('density-medium'); }
     else if (plate_format.startsWith('384')) { [rows, cols] = [16, 24]; wellGrid.classList.add('density-high'); }

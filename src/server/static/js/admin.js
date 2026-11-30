@@ -141,6 +141,39 @@ async function loadAdminPage(mainElement) {
             <button type="button" id="save-taxonomic-groups-btn" class="button">Save Taxonomic Groups</button>
           </div>
 
+          <div class="setting-block" style="margin-top: 2rem; padding-top: 2rem; border-top: 1px solid var(--border-color);">
+            <h3>Physical Storage Unit Templates</h3>
+            <p style="font-size: 0.9em; color: var(--text-secondary); margin-bottom: 1rem;">
+              Manage reusable dimension templates available when creating cryoboxes, plate racks, and shelves in <code>/storage</code>.
+            </p>
+
+            <div id="storage-unit-templates-list" style="margin-bottom: 1rem;"></div>
+
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; max-width: 680px; margin-bottom: 1rem; align-items: flex-end;">
+              <input type="text" id="new-sut-name" placeholder="Template name (e.g. 5x5 Cryobox)" style="flex: 2; min-width: 180px;">
+              <div class="select-wrapper" style="min-width: 110px;">
+                <select id="new-sut-type">
+                  <option value="Box">Box</option>
+                  <option value="Rack">Rack</option>
+                  <option value="Shelf">Shelf</option>
+                  <option value="Freezer">Freezer</option>
+                </select>
+              </div>
+              <div class="select-wrapper" style="min-width: 120px;">
+                <select id="new-sut-layout">
+                  <option value="Grid">Grid (2D)</option>
+                  <option value="Stack">Stack (1D)</option>
+                  <option value="Unslotted">Unslotted</option>
+                </select>
+              </div>
+              <input type="number" id="new-sut-rows" min="1" max="200" value="9" placeholder="Rows" style="width: 72px;">
+              <input type="number" id="new-sut-cols" min="1" max="99" value="9" placeholder="Cols" style="width: 72px;">
+              <button type="button" id="add-sut-btn" class="button secondary-button">+ Add</button>
+            </div>
+
+            <button type="button" id="save-sut-btn" class="button">Save Storage Templates</button>
+          </div>
+
           <div class="setting-block storage-conn-section" style="margin-top: 2rem; padding-top: 2rem; border-top: 1px solid var(--border-color);">
             <div class="storage-conn-header">
               <h3>External Object Storage Connections</h3>
@@ -562,6 +595,94 @@ async function loadAdminPage(mainElement) {
     label: 'Strain taxonomic groups',
     saveLabel: 'Save Taxonomic Groups'
   });
+
+  // --- Physical Storage Unit Templates ---
+  const sutListEl = document.getElementById('storage-unit-templates-list');
+  const sutNameEl = document.getElementById('new-sut-name');
+  const sutTypeEl = document.getElementById('new-sut-type');
+  const sutLayoutEl = document.getElementById('new-sut-layout');
+  const sutRowsEl = document.getElementById('new-sut-rows');
+  const sutColsEl = document.getElementById('new-sut-cols');
+  const sutAddBtn = document.getElementById('add-sut-btn');
+  const sutSaveBtn = document.getElementById('save-sut-btn');
+
+  let storageTemplates = window.StorageUI ? await StorageUI.fetchTemplates() : [];
+
+  function syncSutDimInputs() {
+    const kind = sutLayoutEl.value;
+    sutRowsEl.style.display = kind === 'Unslotted' ? 'none' : '';
+    sutColsEl.style.display = kind === 'Grid' ? '' : 'none';
+  }
+  sutLayoutEl.addEventListener('change', syncSutDimInputs);
+  syncSutDimInputs();
+
+  function renderStorageTemplatesList() {
+    if (storageTemplates.length === 0) {
+      sutListEl.innerHTML = `<span style="color: var(--text-secondary); font-style: italic;">No storage templates defined.</span>`;
+      return;
+    }
+    sutListEl.innerHTML = storageTemplates.map((t, idx) => `
+      <div style="display: flex; align-items: center; justify-content: space-between; background: var(--bg-dark-2); padding: 8px 12px; margin-bottom: 5px; border-radius: 4px; border: 1px solid var(--border-color); max-width: 520px;">
+        <div>
+          <span style="font-weight: bold;">${UIUtils.escapeHTML(t.name)}</span>
+          <span style="font-size: 0.85em; color: var(--text-secondary); margin-left: 8px;">${UIUtils.escapeHTML(t.unit_type)} · ${UIUtils.escapeHTML(StorageUI.formatLayoutLabel(t))}</span>
+        </div>
+        <button type="button" data-sut-remove="${idx}" style="background: none; border: none; color: #ff4444; cursor: pointer; font-weight: bold;">✕</button>
+      </div>
+    `).join('');
+    sutListEl.querySelectorAll('button[data-sut-remove]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        storageTemplates.splice(parseInt(btn.dataset.sutRemove, 10), 1);
+        renderStorageTemplatesList();
+      });
+    });
+  }
+
+  sutAddBtn.addEventListener('click', () => {
+    const name = sutNameEl.value.trim();
+    if (!name) return UIUtils.showToast('Template name is required.', 'warning');
+    const unit_type = sutTypeEl.value;
+    const layout_kind = sutLayoutEl.value;
+    const entry = { name, unit_type, layout_kind };
+    if (layout_kind === 'Grid') {
+      const r = parseInt(sutRowsEl.value, 10);
+      const c = parseInt(sutColsEl.value, 10);
+      if (isNaN(r) || r < 1 || r > 26 || isNaN(c) || c < 1 || c > 99) {
+        return UIUtils.showToast('Grid dimensions must be rows 1–26 and cols 1–99.', 'warning');
+      }
+      entry.layout_rows = r;
+      entry.layout_cols = c;
+    } else if (layout_kind === 'Stack') {
+      const r = parseInt(sutRowsEl.value, 10);
+      if (isNaN(r) || r < 1 || r > 200) {
+        return UIUtils.showToast('Stack slots must be between 1 and 200.', 'warning');
+      }
+      entry.layout_rows = r;
+    }
+    storageTemplates.push(entry);
+    sutNameEl.value = '';
+    renderStorageTemplatesList();
+  });
+
+  sutSaveBtn.addEventListener('click', async () => {
+    try {
+      sutSaveBtn.disabled = true;
+      sutSaveBtn.textContent = 'Saving...';
+      await ApiUtils.request('/api/v1/settings/storage_unit_templates', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: storageTemplates })
+      });
+      UIUtils.showToast('Storage unit templates saved.', 'success');
+    } catch (e) {
+      UIUtils.handleError(e, 'Failed to save storage templates.');
+    } finally {
+      sutSaveBtn.disabled = false;
+      sutSaveBtn.textContent = 'Save Storage Templates';
+    }
+  });
+
+  renderStorageTemplatesList();
 
   // --- External Object Storage Connections ---
   const storageListEl = document.getElementById('storage-connections-list');
