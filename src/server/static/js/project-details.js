@@ -15,6 +15,7 @@ async function loadProjectDetailsPage(mainElement, projectId) {
     strainMap: {},
     communityMap: {},
     sampleMap: {},
+    sampleStorageMap: {},
     dashboardLoaded: false,
     analysisRunsLoaded: false,
     analysisRuns: [],
@@ -133,6 +134,7 @@ async function loadProjectDetailsPage(mainElement, projectId) {
                     <th>Short ID</th>
                     <th>Type</th>
                     <th>Strain</th>
+                    <th>Storage</th>
                     <th>Created</th>
                 </tr>
             </thead>
@@ -170,6 +172,7 @@ async function loadProjectDetailsPage(mainElement, projectId) {
                 <th>Short ID</th>
                 <th>Parent</th>
                 <th>Status</th>
+                <th>Storage</th>
                 <th>Created</th>
               </tr>
             </thead>
@@ -188,6 +191,7 @@ async function loadProjectDetailsPage(mainElement, projectId) {
                 <div class="bulk-toolbar">
                     <select id="bulk-action-plates">
                         <option value="">Bulk Actions...</option>
+                        <option value="store-storage">🧊 Store / Move to Storage</option>
                         <option value="print">Print Selected Labels</option>
                         <option value="transfer-map">Generate Transfer Map</option>
                         <option value="status_Active">Restore Selected</option>
@@ -206,7 +210,8 @@ async function loadProjectDetailsPage(mainElement, projectId) {
                 <th style="width: 30px; text-align:center;"><input type="checkbox" id="cb-all-plates"></th>
                 <th>Short ID</th>
                 <th>Name</th>
-                <th>Format</th>
+                <th>Type</th>
+                <th style="text-align: center;">Stored</th>
                 <th>Created</th>
               </tr>
             </thead>
@@ -458,11 +463,12 @@ async function loadProjectDetailsPage(mainElement, projectId) {
   }
 
   async function fetchTablesData() {
-    const [samplesRes, platesRes, strainsRes, communitiesRes] = await Promise.all([
+    const [samplesRes, platesRes, strainsRes, communitiesRes, sampleStorageRes] = await Promise.all([
         ApiUtils.request(`/api/v1/projects/${state.projectId}/samples`),
         ApiUtils.request(`/api/v1/projects/${state.projectId}/plates`),
         ApiUtils.request('/api/v1/strains'),
-        ApiUtils.request('/api/v1/communities')
+        ApiUtils.request('/api/v1/communities'),
+        ApiUtils.request(`/api/v1/projects/${state.projectId}/sample-storage`).catch(() => ({ data: [] }))
     ]);
 
     state.allSamples = samplesRes.data || [];
@@ -470,6 +476,13 @@ async function loadProjectDetailsPage(mainElement, projectId) {
     state.sampleMap = Object.fromEntries((samplesRes.data || []).map(s => [s.id, s]));
     state.strainMap = Object.fromEntries((strainsRes.data || []).map(s => [s.id, s.strain_name]));
     state.communityMap = Object.fromEntries((communitiesRes.data || []).map(c => [c.id, c.name]));
+
+    const storageBySample = {};
+    ((sampleStorageRes && sampleStorageRes.data) || []).forEach(entry => {
+      if (!storageBySample[entry.sample_id]) storageBySample[entry.sample_id] = [];
+      storageBySample[entry.sample_id].push(entry);
+    });
+    state.sampleStorageMap = storageBySample;
   }
 
   function renderInfoView() {
@@ -669,6 +682,16 @@ async function loadProjectDetailsPage(mainElement, projectId) {
         pageLength: 10,
         lengthChange: false,
         order: [[sortCol, "desc"]],
+        dom: '<"top"lBf>rt<"bottom"ip><"clear">',
+        buttons: [
+          {
+            extend: 'colvis',
+            columns: ':gt(0)',
+            text: '⚙️ Columns',
+            collectionLayout: 'fixed columns',
+            popoverTitle: 'Toggle Columns Visibility'
+          }
+        ],
         language: {
           emptyTable: "No items found."
         }
@@ -712,11 +735,23 @@ async function loadProjectDetailsPage(mainElement, projectId) {
         }
       },
       {
+        data: null,
+        render: (_data, type, s) => {
+          const entries = state.sampleStorageMap[s.id] || [];
+          if (entries.length === 0) return type === 'display' ? '<span class="text-secondary">—</span>' : '';
+          const first = entries[0];
+          const shortText = StorageUI.formatShortPath(first.path, first.unit.short_id, first.location.slot);
+          if (type !== 'display') return `${shortText} ${first.path_string}`;
+          const extra = entries.length > 1 ? ` <span class="text-secondary" style="font-size:0.82em;">+${entries.length - 1}</span>` : '';
+          return `${StorageUI.formatStorageLinkHtml(first, { from: 'project', contextId: state.projectId, contextName: state.project?.name || '' })}${extra}`;
+        }
+      },
+      {
         data: 'created_at',
         render: (val, type) =>
           (type === 'sort' || type === 'type') ? val : dateFormatter.format(new Date(val * 1000))
       }
-    ], 4);
+    ], 5);
 
     initFastTable('experimental-table', expSamples, [
       {
@@ -753,11 +788,23 @@ async function loadProjectDetailsPage(mainElement, projectId) {
             : val
       },
       {
+        data: null,
+        render: (_data, type, s) => {
+          const entries = state.sampleStorageMap[s.id] || [];
+          if (entries.length === 0) return type === 'display' ? '<span class="text-secondary">—</span>' : '';
+          const first = entries[0];
+          const shortText = StorageUI.formatShortPath(first.path, first.unit.short_id, first.location.slot);
+          if (type !== 'display') return `${shortText} ${first.path_string}`;
+          const extra = entries.length > 1 ? ` <span class="text-secondary" style="font-size:0.82em;">+${entries.length - 1}</span>` : '';
+          return `${StorageUI.formatStorageLinkHtml(first, { from: 'project', contextId: state.projectId, contextName: state.project?.name || '' })}${extra}`;
+        }
+      },
+      {
         data: 'created_at',
         render: (val, type) =>
           (type === 'sort' || type === 'type') ? val : dateFormatter.format(new Date(val * 1000))
       }
-    ], 4);
+    ], 5);
 
     initFastTable('plates-table', activePlates, [
       {
@@ -782,19 +829,31 @@ async function loadProjectDetailsPage(mainElement, projectId) {
         type: 'natural',
         render: (val, type, p) =>
           type === 'display'
-            ? `<a href="/plates/${p.id}?from=project&context_id=${state.projectId}&context_name=${projNameEncoded}" class="badge"><span class="emoji">🧫</span> ${val}</a>`
+            ? `<a href="/plates/${p.id}?from=project&context_id=${state.projectId}&context_name=${projNameEncoded}" class="badge"><span class="emoji">${p.container_type === 'Cryovial' ? '🧪' : '🧫'}</span> ${UIUtils.escapeHTML(val)}</a>`
             : val
       },
       {
         data: 'plate_format',
-        render: (val, type) => type === 'display' ? `<small>${val}</small>` : val
+        render: (val, type, p) => {
+          const label = StorageUI.formatContainerType(p.container_type, val);
+          return type === 'display' ? UIUtils.escapeHTML(label) : label;
+        }
+      },
+      {
+        data: 'storage',
+        className: 'dt-body-center',
+        render: (st, type) => {
+          if (type === 'sort' || type === 'type') return st ? 1 : 0;
+          if (type === 'filter') return st ? `stored yes ${st.path} ${st.slot || ''}` : 'unstored no';
+          return StorageUI.formatStoredCheckHtml(st, { from: 'project', contextId: state.projectId, contextName: state.project?.name || '' });
+        }
       },
       {
         data: 'created_at',
         render: (val, type) =>
           (type === 'sort' || type === 'type') ? val : dateFormatter.format(new Date(val * 1000))
       }
-    ], 4);
+    ], 5);
 
     bindSelectAll('cb-all-sources', 'cb-source-row', 'sources-table');
     bindSelectAll('cb-all-experimental', 'cb-exp-row', 'experimental-table');
@@ -1559,6 +1618,20 @@ async function loadProjectDetailsPage(mainElement, projectId) {
         };
       });
       PrintService.renderPreview(type, selectedData);
+    } else if (action === 'store-storage') {
+      if (tableId !== 'plates-table') return;
+      const selectedPlates = ids
+        .map(id => state.plates.find(p => p.id === parseInt(id, 10)))
+        .filter(Boolean);
+      if (selectedPlates.length === 0) return;
+      StorageUI.openMoveToStorageModal({
+        plates: selectedPlates,
+        onSaved: async () => {
+          state.selectedIds['plates-table'].clear();
+          await fetchTablesData();
+          renderTables();
+        }
+      });
     } else if (action === 'transfer-map') {
       if (tableId !== 'plates-table') return;
       if (ids.length < 2) return UIUtils.showToast("Select at least 2 plates for a transfer map.", "warning");

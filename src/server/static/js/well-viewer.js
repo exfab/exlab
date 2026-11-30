@@ -39,10 +39,23 @@ async function loadWellViewerPage(mainElement, plateId) {
       <button onclick="UploadService.openWizard('plate-layout', '${plateId}')" class="button secondary-button" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px;">
           <span style="font-size: 1.1em;">📄</span> Upload Layout
       </button>
+      <button id="store-move-plate-button" class="button secondary-button"><span class="emoji">🧊</span> Store / Move</button>
       <button id="add-result-button" class="button">Add Plate Data</button>
       <button id="export-csv-button" class="secondary-button">Export CSV</button>
       <button id="archive-plate-button" class="secondary-button">Archive Plate</button>
       <button id="delete-plate-button" class="secondary-button" style="color: #dc3545; border-color: rgba(220, 53, 69, 0.45);">Delete Plate</button>
+    </div>
+
+    <div id="storage-collapsible-bar" class="collapsible-bar">
+      <span id="storage-collapsible-chevron" class="collapsible-chevron">▸</span>
+      <span id="storage-collapsible-label">Show storage</span>
+    </div>
+    <div id="storage-collapsible-content" class="collapsible-content" style="flex-direction: column; align-items: stretch; gap: 10px;">
+      <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+        <div id="plate-storage-info" class="text-secondary">Loading physical storage status...</div>
+        <div id="plate-storage-actions" style="display: flex; gap: 8px; flex-wrap: wrap;"></div>
+      </div>
+      <div id="plate-storage-map-tray" style="display: none; width: 100%;"></div>
     </div>
 
     <div class="tab-bar" style="margin-top: 1rem; margin-bottom: 1rem;">
@@ -156,6 +169,10 @@ async function loadWellViewerPage(mainElement, plateId) {
     exportCsvButton: document.getElementById('export-csv-button'),
     exportResultsButton: document.getElementById('export-results-button'),
     addResultButton: document.getElementById('add-result-button'),
+    storeMovePlateButton: document.getElementById('store-move-plate-button'),
+    plateStorageInfo: document.getElementById('plate-storage-info'),
+    plateStorageActions: document.getElementById('plate-storage-actions'),
+    plateStorageMapTray: document.getElementById('plate-storage-map-tray'),
     archivePlateButton: document.getElementById('archive-plate-button'),
     deletePlateButton: document.getElementById('delete-plate-button'),
     
@@ -191,7 +208,11 @@ async function loadWellViewerPage(mainElement, plateId) {
     // Collapsible
     collapsibleBar: document.getElementById('collapsible-bar'),
     collapsibleContent: document.getElementById('collapsible-actions'),
-    collapsibleChevron: document.querySelector('.collapsible-chevron')
+    collapsibleChevron: document.querySelector('#collapsible-bar .collapsible-chevron'),
+    storageCollapsibleBar: document.getElementById('storage-collapsible-bar'),
+    storageCollapsibleContent: document.getElementById('storage-collapsible-content'),
+    storageCollapsibleChevron: document.getElementById('storage-collapsible-chevron'),
+    storageCollapsibleLabel: document.getElementById('storage-collapsible-label')
   };
 
   // Bind close buttons
@@ -207,6 +228,7 @@ async function loadWellViewerPage(mainElement, plateId) {
     try {
         await fetchData();
         renderHeader();
+        renderStorageBanner();
         renderWells();
         renderResultDefinitionsDropdown();
         renderPlateResults();
@@ -239,10 +261,112 @@ async function loadWellViewerPage(mainElement, plateId) {
 
   function renderHeader() {
     const statusSuffix = state.plate.status === 'Archived' ? ' (Archived)' : '';
-    dom.plateTitle.textContent = `[${state.plate.short_id || state.plate.id}] ${state.plate.name}${statusSuffix}`;
+    const ctIcon = state.plate.container_type === 'Cryovial' ? '🧪 ' : '🧫 ';
+    dom.plateTitle.textContent = `${ctIcon}[${state.plate.short_id || state.plate.id}] ${state.plate.name}${statusSuffix}`;
     if (dom.archivePlateButton) {
       dom.archivePlateButton.textContent = state.plate.status === 'Archived' ? 'Restore Plate' : 'Archive Plate';
     }
+  }
+
+  function updateStorageToggleLabel() {
+    if (!dom.storageCollapsibleLabel || !dom.storageCollapsibleContent) return;
+    const isOpen = dom.storageCollapsibleContent.classList.contains('open');
+    const st = state.plate && state.plate.storage;
+    if (isOpen) {
+      dom.storageCollapsibleLabel.textContent = 'Hide storage';
+    } else if (st) {
+      const hint = st.slot ? `${st.storage_unit_short_id} / ${st.slot}` : st.storage_unit_short_id;
+      dom.storageCollapsibleLabel.innerHTML = `Show storage <span class="storage-tree-inline-meta" style="margin-left: 6px;">${UIUtils.escapeHTML(hint)}</span>`;
+    } else {
+      dom.storageCollapsibleLabel.innerHTML = `Show storage <span class="storage-tree-inline-meta" style="margin-left: 6px;">Unstored</span>`;
+    }
+  }
+
+  function toggleStorageCollapsible(expand) {
+    if (!dom.storageCollapsibleContent) return;
+    const isOpen = dom.storageCollapsibleContent.classList.toggle('open', expand);
+    if (dom.storageCollapsibleChevron) {
+      dom.storageCollapsibleChevron.textContent = isOpen ? '▾' : '▸';
+    }
+    updateStorageToggleLabel();
+  }
+
+  function renderStorageBanner() {
+    if (!dom.plateStorageInfo || !dom.plateStorageActions) return;
+    const st = state.plate.storage;
+    const ctLabel = state.plate.container_type || 'Plate';
+    updateStorageToggleLabel();
+    if (dom.plateStorageMapTray) {
+      dom.plateStorageMapTray.style.display = 'none';
+      dom.plateStorageMapTray.innerHTML = '';
+    }
+
+    if (st) {
+      const plateBackContext = { from: 'plate', contextId: state.plate.id, contextName: state.plate.short_id || state.plate.name };
+      dom.plateStorageInfo.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <span class="storage-tree-inline-meta">${UIUtils.escapeHTML(ctLabel)}</span>
+          <span>${StorageUI.formatStorageLinkHtml(st, plateBackContext)}</span>
+        </div>
+      `;
+      dom.plateStorageActions.innerHTML = `
+        <button type="button" id="btn-plate-view-map" class="secondary-button artifact-btn-sm"><span class="emoji">🗺️</span> Show Map</button>
+        <button type="button" id="btn-plate-move-storage" class="secondary-button artifact-btn-sm">Move</button>
+        <button type="button" id="btn-plate-checkout-storage" class="artifact-ghost-btn artifact-ghost-btn-danger">Check Out</button>
+      `;
+      const mapBtn = dom.plateStorageActions.querySelector('#btn-plate-view-map');
+      mapBtn.onclick = async () => {
+        if (!dom.plateStorageMapTray) return;
+        const isOpen = dom.plateStorageMapTray.style.display !== 'none';
+        if (isOpen) {
+          dom.plateStorageMapTray.style.display = 'none';
+          mapBtn.innerHTML = '<span class="emoji">🗺️</span> Show Map';
+          return;
+        }
+        dom.plateStorageMapTray.style.display = 'block';
+        mapBtn.innerHTML = '<span class="emoji">🗺️</span> Hide Map';
+        await StorageUI.renderInlineMapTray(dom.plateStorageMapTray, {
+          unitShortId: st.storage_unit_short_id,
+          highlightSlot: st.slot,
+          backContext: plateBackContext
+        });
+      };
+      dom.plateStorageActions.querySelector('#btn-plate-move-storage').onclick = openMoveModal;
+      dom.plateStorageActions.querySelector('#btn-plate-checkout-storage').onclick = async () => {
+        if (!confirm(`Check out ${state.plate.short_id} from ${st.path}?`)) return;
+        try {
+          await ApiUtils.request(`/api/v1/plates/${state.plate.id}/storage`, { method: 'DELETE' });
+          state.plate.storage = null;
+          renderStorageBanner();
+          UIUtils.showToast('Checked out from physical storage.', 'success');
+        } catch (err) {
+          UIUtils.handleError(err, 'Failed to check out from storage.');
+        }
+      };
+    } else {
+      dom.plateStorageInfo.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <span class="storage-tree-inline-meta">${UIUtils.escapeHTML(ctLabel)}</span>
+          <span class="text-secondary">Not currently assigned to physical storage.</span>
+        </div>
+      `;
+      dom.plateStorageActions.innerHTML = state.plate.status === 'Archived'
+        ? ''
+        : `<button type="button" id="btn-plate-store-now" class="button artifact-btn-sm">Store in Freezer</button>`;
+      const storeBtn = dom.plateStorageActions.querySelector('#btn-plate-store-now');
+      if (storeBtn) storeBtn.onclick = openMoveModal;
+    }
+  }
+
+  function openMoveModal() {
+    StorageUI.openMoveToStorageModal({
+      plate: state.plate,
+      onSaved: async () => {
+        const fresh = await ApiUtils.request(`/api/v1/plates/${state.plateId}`);
+        state.plate = fresh.plate;
+        renderStorageBanner();
+      }
+    });
   }
 
   function renderResultDefinitionsDropdown() {
@@ -258,7 +382,30 @@ async function loadWellViewerPage(mainElement, plateId) {
     const plate_format = state.plate.plate_format;
     let rows, cols;
     dom.wellGrid.className = '';
-    
+
+    if (plate_format === '1-well') {
+      dom.wellGrid.style.gridTemplateRows = '';
+      dom.wellGrid.style.gridTemplateColumns = '';
+      dom.wellGrid.style.gridAutoFlow = '';
+      const item = state.wells[0];
+      if (!item) {
+        dom.wellGrid.innerHTML = '<div class="placeholder">No tube slot found.</div>';
+        return;
+      }
+      const well = item.well;
+      const sample = well.sample_id ? state.samples.find(s => s.id === well.sample_id) : null;
+      const sampleDisplay = sample ? (sample.short_id || sample.id) : 'Empty Cryovial (click to assign sample)';
+      dom.wellGrid.innerHTML = `
+        <div class="well cryovial-single-card ${well.sample_id ? 'assigned' : ''}" data-coordinate="${well.coordinate}">
+          <div class="emoji" style="font-size: 2rem;">🧪</div>
+          <div style="font-weight: 700; font-size: 1.05rem;">${UIUtils.escapeHTML(state.plate.short_id || state.plate.name)} (${well.coordinate})</div>
+          <div class="well-sample-id" style="font-size: 0.95rem;">${UIUtils.escapeHTML(sampleDisplay)}</div>
+          <small class="text-secondary">Click to assign or change sample</small>
+        </div>
+      `;
+      return;
+    }
+
     if (plate_format.startsWith('24')) { [rows, cols] = [4, 6]; dom.wellGrid.classList.add('density-low'); }
     else if (plate_format.startsWith('48')) { [rows, cols] = [6, 8]; dom.wellGrid.classList.add('density-low'); }
     else if (plate_format.startsWith('96')) { [rows, cols] = [8, 12]; dom.wellGrid.classList.add('density-medium'); }
@@ -570,6 +717,9 @@ async function loadWellViewerPage(mainElement, plateId) {
 
   function setupEventListeners() {
     dom.collapsibleBar.addEventListener('click', () => toggleCollapsible());
+    if (dom.storageCollapsibleBar) {
+      dom.storageCollapsibleBar.addEventListener('click', () => toggleStorageCollapsible());
+    }
 
     dom.btnLayout.addEventListener('click', () => switchTab('layout'));
     dom.btnDashboard.addEventListener('click', () => switchTab('dashboard'));
@@ -613,7 +763,8 @@ async function loadWellViewerPage(mainElement, plateId) {
         }
         return;
       }
-      if (!confirm(`Archive plate ${label}? (Its short ID stays retired and can be restored later.)`)) return;
+      const storageNote = state.plate.storage ? ' This will also release its physical storage slot.' : '';
+      if (!confirm(`Archive plate ${label}? (Its short ID stays retired and can be restored later.)${storageNote}`)) return;
       try {
         await ApiUtils.request(`/api/v1/plates/${state.plateId}`, { method: 'DELETE' });
         UIUtils.showToast("Plate archived", "success");
@@ -697,6 +848,10 @@ async function loadWellViewerPage(mainElement, plateId) {
       dom.resultDefinitionSelect.dispatchEvent(new Event('change'));
       dom.addResultModal.style.display = 'block';
     });
+
+    if (dom.storeMovePlateButton) {
+      dom.storeMovePlateButton.addEventListener('click', openMoveModal);
+    }
 
     dom.resultDefinitionSelect.addEventListener('change', handleResultTypeChange);
     dom.saveResultButton.addEventListener('click', handleSaveResult);

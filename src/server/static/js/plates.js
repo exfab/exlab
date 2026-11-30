@@ -31,7 +31,8 @@ async function loadPlatesPage(mainElement) {
                 <th>Short ID</th>
                 <th>Name</th>
                 <th>Project</th>
-                <th>Format</th>
+                <th>Type</th>
+                <th style="text-align: center;">Stored</th>
                 <th>Created</th>
             </tr>
         </thead>
@@ -41,7 +42,7 @@ async function loadPlatesPage(mainElement) {
     <div id="create-plate-modal" class="modal" style="display:none;">
       <div class="modal-content">
         <span class="close-button">&times;</span>
-        <h3>Create New Plate</h3>
+        <h3>Create New Plate / Cryovial</h3>
         <div class="form-container">
             <div class="input-group">
                 <label for="plate-project-select">Project</label>
@@ -53,8 +54,18 @@ async function loadPlatesPage(mainElement) {
             </div>
 
             <div class="input-group">
-                <label for="plate-name">Plate Name</label>
-                <input type="text" id="plate-name" placeholder="e.g. DNA Extraction Run 1" />
+                <label for="plate-name">Container Name</label>
+                <input type="text" id="plate-name" placeholder="e.g. DNA Extraction Run 1 or Glycerol Stock #1" />
+            </div>
+
+            <div class="input-group">
+                <label for="plate-container-type-select">Container Type</label>
+                <div class="select-wrapper">
+                    <select id="plate-container-type-select">
+                        <option value="Plate">🧫 Plate</option>
+                        <option value="Cryovial">🧪 Cryovial</option>
+                    </select>
+                </div>
             </div>
 
             <div class="input-group">
@@ -72,6 +83,7 @@ async function loadPlatesPage(mainElement) {
                 <div class="select-wrapper">
                     <select id="plate-format-select">
                         <option value="96-well">96-well</option>
+                        <option value="1-well">1-well (Single Cryovial)</option>
                         <option value="24-well">24-well</option>
                         <option value="48-well">48-well</option>
                         <option value="384-well">384-well</option>
@@ -79,7 +91,7 @@ async function loadPlatesPage(mainElement) {
                 </div>
             </div>
 
-            <button id="save-plate-btn" class="button">Save Plate</button>
+            <button id="save-plate-btn" class="button">Save Container</button>
         </div>
       </div>
     </div>
@@ -107,8 +119,18 @@ async function loadPlatesPage(mainElement) {
 
   const projectSelect = document.getElementById('plate-project-select');
   const nameInput = document.getElementById('plate-name');
+  const containerTypeSelect = document.getElementById('plate-container-type-select');
   const categorySelect = document.getElementById('plate-category-select');
   const formatSelect = document.getElementById('plate-format-select');
+
+  containerTypeSelect.addEventListener('change', () => {
+    if (containerTypeSelect.value === 'Cryovial') {
+      formatSelect.value = '1-well';
+      categorySelect.value = 'Source';
+    } else if (formatSelect.value === '1-well') {
+      formatSelect.value = '96-well';
+    }
+  });
 
   let allProjects = [];
 
@@ -152,12 +174,18 @@ async function loadPlatesPage(mainElement) {
         const createdDate = new Date(plate.created_at * 1000).toLocaleDateString();
         const archivedTag = plate.status === 'Archived' ? '<span class="archived-tag">(Archived)</span>' : '';
 
+        const storedSort = plate.storage ? 1 : 0;
+        const storedSearch = plate.storage
+          ? `stored yes ${plate.storage.path} ${plate.storage.slot || ''}`
+          : 'unstored no';
+
         return `
               <tr>
                   <td><code>${plate.short_id || plate.id}</code>${archivedTag}</td>
-                  <td><a href="/plates/${plate.id}" class="id-link">${plate.name}</a></td>
-                  <td><a href="/projects/${plate.project_id}?from=plates&context_name=Plates" class="badge"><span class="emoji">📂</span> ${projectName}</a></td>
-                  <td>${plate.plate_format}</td>
+                  <td><a href="/plates/${plate.id}" class="id-link">${UIUtils.escapeHTML(plate.name)}</a></td>
+                  <td><a href="/projects/${plate.project_id}?from=plates&context_name=Plates" class="badge"><span class="emoji">📂</span> ${UIUtils.escapeHTML(projectName)}</a></td>
+                  <td>${UIUtils.escapeHTML(StorageUI.formatContainerType(plate.container_type, plate.plate_format))}</td>
+                  <td style="text-align: center;" data-order="${storedSort}" data-search="${UIUtils.escapeHTML(storedSearch)}">${StorageUI.formatStoredCheckHtml(plate.storage, { from: 'plates' })}</td>
                   <td data-sort="${plate.created_at}">${createdDate}</td>
               </tr>`;
       }).join('');
@@ -167,8 +195,18 @@ async function loadPlatesPage(mainElement) {
       tableElement.show();
 
       tableElement.DataTable({
-        order: [[4, "desc"]],
+        order: [[5, "desc"]],
         pageLength: 25,
+        stateSave: true,
+        dom: '<"top"lBf>rt<"bottom"ip><"clear">',
+        buttons: [
+          {
+            extend: 'colvis',
+            text: '⚙️ Columns',
+            collectionLayout: 'fixed columns',
+            popoverTitle: 'Toggle Columns Visibility'
+          }
+        ],
         columnDefs: [
           { type: 'natural', targets: [0, 1, 2] }
         ]
@@ -219,7 +257,8 @@ async function loadPlatesPage(mainElement) {
           name: name,
           project_id: parseInt(projectId, 10),
           category: category,
-          plate_format: format
+          plate_format: format,
+          container_type: containerTypeSelect.value
         })
       });
 

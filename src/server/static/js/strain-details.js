@@ -27,6 +27,7 @@ async function loadStrainDetailsPage(mainElement, strainId) {
 
   let currentStrainData = null;
   let parentStrainData = null; // New: Store parent info here
+  let strainStorageEntries = [];
   let allStrainsCache = null;
 
   // --- Helper: Render Read-Only View ---
@@ -108,6 +109,15 @@ async function loadStrainDetailsPage(mainElement, strainId) {
                 <tbody></tbody>
             </table>
         </div>
+
+        <div style="margin-top: 2rem;">
+            <h3>Physical Storage Locations</h3>
+            <table id="strain-storage-table" class="display" style="width:100%">
+                <thead><tr><th>Sample</th><th>Container</th><th>Well</th><th>Freezer Path &amp; Slot</th><th>Map</th></tr></thead>
+                <tbody></tbody>
+            </table>
+            <div id="strain-storage-map-tray" style="display: none; margin-top: 0.85rem;"></div>
+        </div>
       `;
 
     const sourceTable = $('#source-samples-table');
@@ -127,6 +137,62 @@ async function loadStrainDetailsPage(mainElement, strainId) {
       });
     } else {
       sourceTable.find('tbody').html('<tr><td colspan="3" class="text-secondary" style="text-align:center;">This strain is not used in any source samples.</td></tr>');
+    }
+
+    const storageTable = $('#strain-storage-table');
+    if (strainStorageEntries && strainStorageEntries.length > 0) {
+      const stBody = strainStorageEntries.map(entry => {
+        const slot = entry.location.slot;
+        const href = StorageUI.buildStorageHref(entry.unit.short_id, slot);
+        return `
+          <tr>
+            <td><a href="/samples/${entry.sample_id}?from=strain&context_id=${s.id}&context_name=${encodeURIComponent(s.strain_name)}" class="id-link">${UIUtils.escapeHTML(entry.sample_short_id)}</a></td>
+            <td><a href="/plates/${entry.plate_id}" class="id-link">${UIUtils.escapeHTML(entry.plate_short_id)}</a> <small class="text-secondary">${UIUtils.escapeHTML(StorageUI.formatContainerType(entry.container_type))} · ${UIUtils.escapeHTML(entry.plate_name)}</small></td>
+            <td><code>${UIUtils.escapeHTML(entry.well_coordinate)}</code></td>
+            <td>${StorageUI.formatStorageLinkHtml(entry, { from: 'strain', contextId: s.id, contextName: s.strain_name })}</td>
+            <td><button type="button" class="secondary-button artifact-btn-sm strain-storage-map-btn" data-unit="${UIUtils.escapeHTML(entry.unit.short_id)}" data-slot="${UIUtils.escapeHTML(slot || '')}" data-title="${UIUtils.escapeHTML(entry.plate_short_id + ' — ' + entry.plate_name)}"><span class="emoji">🗺️</span> Map</button></td>
+          </tr>
+        `;
+      }).join('');
+      storageTable.find('tbody').html(stBody);
+      storageTable.DataTable({
+        pageLength: 10,
+        lengthChange: false,
+        columnDefs: [
+          { type: 'natural', targets: [0, 1, 2, 3] },
+          { orderable: false, targets: [4] }
+        ]
+      });
+      const strainMapTray = container.querySelector('#strain-storage-map-tray');
+      let activeStrainMapKey = null;
+      storageTable.find('tbody').on('click', '.strain-storage-map-btn', async function () {
+        if (!strainMapTray) return;
+        const key = `${this.dataset.unit}:${this.dataset.slot || ''}`;
+        if (activeStrainMapKey === key && strainMapTray.style.display !== 'none') {
+          strainMapTray.style.display = 'none';
+          activeStrainMapKey = null;
+          this.innerHTML = '<span class="emoji">🗺️</span> Map';
+          return;
+        }
+        container.querySelectorAll('.strain-storage-map-btn').forEach(b => {
+          b.innerHTML = '<span class="emoji">🗺️</span> Map';
+        });
+        activeStrainMapKey = key;
+        this.innerHTML = '<span class="emoji">🗺️</span> Hide';
+        strainMapTray.style.display = 'block';
+        await StorageUI.renderInlineMapTray(strainMapTray, {
+          unitShortId: this.dataset.unit,
+          highlightSlot: this.dataset.slot || null,
+          backContext: { from: 'strain', contextId: s.id, contextName: s.strain_name },
+          onClose: () => {
+            strainMapTray.style.display = 'none';
+            activeStrainMapKey = null;
+            this.innerHTML = '<span class="emoji">🗺️</span> Map';
+          }
+        });
+      });
+    } else {
+      storageTable.find('tbody').html('<tr><td colspan="5" class="text-secondary" style="text-align:center;">No samples of this strain are currently in physical storage.</td></tr>');
     }
 
 
@@ -290,11 +356,20 @@ async function loadStrainDetailsPage(mainElement, strainId) {
   // --- Main Logic: Load Data ---
   async function fetchStrainData() {
     try {
-      const response = await fetch(`/api/v1/strains/${strainId}`);
+      const [response, storageRes] = await Promise.all([
+        fetch(`/api/v1/strains/${strainId}`),
+        fetch(`/api/v1/strains/${strainId}/storage`).catch(() => null)
+      ]);
       if (!response.ok) throw new Error(`Strain not found (ID: ${strainId})`);
 
       const json = await response.json();
       currentStrainData = { ...json.strain, external_links: json.external_links, source_samples: json.source_samples };
+      if (storageRes && storageRes.ok) {
+        const stJson = await storageRes.json();
+        strainStorageEntries = stJson.data || [];
+      } else {
+        strainStorageEntries = [];
+      }
 
       if (currentStrainData.parent_strain_id) {
         try {

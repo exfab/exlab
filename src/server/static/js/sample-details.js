@@ -9,6 +9,7 @@ async function loadSampleDetailsPage(mainElement, sampleId) {
     sample: null,
     project: null,
     locations: [],
+    storageEntries: [],
     resultDefs: [],
     sampleResults: [],
     plateResults: [],
@@ -51,6 +52,7 @@ async function loadSampleDetailsPage(mainElement, sampleId) {
       <button id="delete-btn" class="button" style="background-color: #dc3545; border-color: #dc3545; color: white;">Archive</button>
       <button id="save-btn" class="button" style="display:none; background-color: #28a745; border-color: #28a745;">Save Changes</button>
       <button id="cancel-btn" class="secondary-button" style="display:none;">Cancel</button>
+      <button id="freezeCryovialBtn" class="button secondary-button"><span class="emoji">🧪</span> Freeze / Store Cryovial</button>
       <button id="addResultBtn" class="button">+ Add Data</button>
     </div>
     
@@ -99,6 +101,7 @@ async function loadSampleDetailsPage(mainElement, sampleId) {
     saveBtn: document.getElementById('save-btn'),
     cancelBtn: document.getElementById('cancel-btn'),
     deleteBtn: document.getElementById('delete-btn'),
+    freezeCryovialBtn: document.getElementById('freezeCryovialBtn'),
     addResultBtn: document.getElementById('addResultBtn'),
     
     modal: document.getElementById('resultModal'),
@@ -157,9 +160,10 @@ async function loadSampleDetailsPage(mainElement, sampleId) {
   }
 
   async function fetchData() {
-    const [sJson, locsRes, defsRes] = await Promise.all([
+    const [sJson, locsRes, storageRes, defsRes] = await Promise.all([
         ApiUtils.request(`/api/v1/samples/${state.sampleId}`),
         ApiUtils.request(`/api/v1/samples/${state.sampleId}/locations`),
+        ApiUtils.request(`/api/v1/samples/${state.sampleId}/storage`).catch(() => ({ data: [] })),
         ApiUtils.request(`/api/v1/result-definitions`)
     ]);
 
@@ -167,6 +171,7 @@ async function loadSampleDetailsPage(mainElement, sampleId) {
     state.project = sJson.project;
     state.sampleResults = sJson.results;
     state.locations = locsRes.data || [];
+    state.storageEntries = (storageRes && storageRes.data) ? storageRes.data : [];
     state.resultDefs = defsRes.data || [];
     state.strainMap = {};
     state.communityMap = {};
@@ -421,13 +426,49 @@ async function loadSampleDetailsPage(mainElement, sampleId) {
   function renderSubContainer() {
     let html = '<div class="details-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-top: 2rem;">';
 
-    // --- Locations Column ---
-    html += `<div><h3>Plate Locations</h3>`;
-    if (state.locations.length === 0) html += `<p class="text-secondary">No plate assignments.</p>`;
-    else {
-        html += `<ul>${state.locations.map(l => 
-            `<li><a href="/plates/${l.plate_id}?from=sample&context_id=${state.sampleId}&context_name=${encodeURIComponent(state.sample.short_id || state.sample.id)}">Plate #${l.plate_id}</a> (Well ${l.well_coordinate})</li>`
-        ).join('')}</ul>`;
+    // --- Locations & Physical Storage Column ---
+    const storageByPlateWell = new Map();
+    (state.storageEntries || []).forEach(entry => {
+      storageByPlateWell.set(`${entry.plate_id}:${entry.well_coordinate}`, entry);
+    });
+
+    html += `<div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:0.5rem;">
+        <h3 style="margin:0;">Plate &amp; Freezer Locations</h3>
+        ${state.sample && state.sample.status !== 'Archived' ? '<button type="button" id="inline-freeze-cryovial-btn" class="secondary-button artifact-btn-sm"><span class="emoji">🧪</span> + Freeze Cryovial</button>' : ''}
+      </div>`;
+    if (state.locations.length === 0) {
+      html += `<p class="text-secondary">No plate or cryovial assignments yet.</p>`;
+    } else {
+      html += `<ul style="list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:8px;">${state.locations.map(l => {
+        const entry = storageByPlateWell.get(`${l.plate_id}:${l.well_coordinate}`);
+        const plateUrl = `/plates/${l.plate_id}?from=sample&context_id=${state.sampleId}&context_name=${encodeURIComponent(state.sample.short_id || state.sample.id)}`;
+        if (entry) {
+          const slot = entry.location.slot;
+          const href = StorageUI.buildStorageHref(entry.unit.short_id, slot);
+          return `
+            <li class="card" style="padding: 8px 12px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <div>
+                  <a href="${plateUrl}" class="id-link">${UIUtils.escapeHTML(entry.plate_short_id)}</a>
+                  <span class="text-secondary">· ${UIUtils.escapeHTML(StorageUI.formatContainerType(entry.container_type))} · ${UIUtils.escapeHTML(entry.plate_name)} · Well ${UIUtils.escapeHTML(l.well_coordinate)}</span>
+                </div>
+                <button type="button" class="secondary-button artifact-btn-sm sample-storage-map-btn" data-unit="${UIUtils.escapeHTML(entry.unit.short_id)}" data-slot="${UIUtils.escapeHTML(slot || '')}" data-title="${UIUtils.escapeHTML(entry.plate_short_id + ' — ' + entry.plate_name)}"><span class="emoji">🗺️</span> Map</button>
+              </div>
+              <div style="margin-top: 5px;">
+                ${StorageUI.formatStorageLinkHtml(entry, { from: 'sample', contextId: state.sampleId, contextName: state.sample?.short_id || '' })}
+              </div>
+              <div class="sample-storage-map-tray" style="display: none; margin-top: 8px;"></div>
+            </li>
+          `;
+        }
+        return `
+          <li class="card" style="padding: 8px 12px;">
+            <a href="${plateUrl}" class="id-link">Plate #${l.plate_id}</a>
+            <span class="text-secondary">(Well ${UIUtils.escapeHTML(l.well_coordinate)}) · Unstored</span>
+          </li>
+        `;
+      }).join('')}</ul>`;
     }
     html += `
     </div>`;
@@ -515,6 +556,42 @@ async function loadSampleDetailsPage(mainElement, sampleId) {
 
     dom.subContainer.innerHTML = html;
 
+    const openFreezeModal = () => {
+      StorageUI.openCreateCryovialModal({
+        sample: state.sample,
+        onCreated: async () => {
+          await fetchData();
+          renderSubContainer();
+        }
+      });
+    };
+    const inlineFreezeBtn = dom.subContainer.querySelector('#inline-freeze-cryovial-btn');
+    if (inlineFreezeBtn) inlineFreezeBtn.onclick = openFreezeModal;
+    dom.subContainer.querySelectorAll('.sample-storage-map-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const card = btn.closest('li');
+        const tray = card ? card.querySelector('.sample-storage-map-tray') : null;
+        if (!tray) return;
+        const isOpen = tray.style.display !== 'none';
+        if (isOpen) {
+          tray.style.display = 'none';
+          btn.innerHTML = '<span class="emoji">🗺️</span> Map';
+          return;
+        }
+        tray.style.display = 'block';
+        btn.innerHTML = '<span class="emoji">🗺️</span> Hide';
+        await StorageUI.renderInlineMapTray(tray, {
+          unitShortId: btn.dataset.unit,
+          highlightSlot: btn.dataset.slot || null,
+          backContext: { from: 'sample', contextId: state.sampleId, contextName: state.sample?.short_id || '' },
+          onClose: () => {
+            tray.style.display = 'none';
+            btn.innerHTML = '<span class="emoji">🗺️</span> Map';
+          }
+        });
+      });
+    });
+
     // --- DataTable Initializations ---
     if (state.sampleResults.length > 0) {
       if ($.fn.DataTable.isDataTable('#results-table')) $('#results-table').DataTable().destroy();
@@ -552,6 +629,17 @@ async function loadSampleDetailsPage(mainElement, sampleId) {
     
     dom.deleteBtn.onclick = handleDeleteSample;
     dom.saveBtn.onclick = handleSaveSampleEdits;
+    if (dom.freezeCryovialBtn) {
+      dom.freezeCryovialBtn.onclick = () => {
+        StorageUI.openCreateCryovialModal({
+          sample: state.sample,
+          onCreated: async () => {
+            await fetchData();
+            renderSubContainer();
+          }
+        });
+      };
+    }
 
     dom.addResultBtn.onclick = () => {
         state.currentResultUid = null;
