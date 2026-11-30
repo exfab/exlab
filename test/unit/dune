@@ -21,7 +21,8 @@
   test_string_utils
   test_well_shuffled
   test_object_storage
-  test_analysis_run)
+  test_analysis_run
+  test_storage_location)
  (libraries exlab.core exlab.server alcotest alcotest-lwt yojson re)
  (preprocess
   (pps ppx_yojson_conv)))

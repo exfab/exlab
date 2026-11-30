@@ -9,12 +9,14 @@ type scope =
   | Experimental_sample
   | Source_plate
   | Experimental_plate
+  | Storage_unit
 
 let string_of_scope = function
   | Source_sample -> "source_sample"
   | Experimental_sample -> "experimental_sample"
   | Source_plate -> "source_plate"
   | Experimental_plate -> "experimental_plate"
+  | Storage_unit -> "storage_unit"
 
 let plate_scope_of_category category =
   match Exlab_core.Plate.get_category_prefix category with

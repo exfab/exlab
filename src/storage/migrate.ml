@@ -909,6 +909,177 @@ let m012_strain_classification (module Conn : Caqti_lwt.CONNECTION) =
   Conn.exec m012_seed_strain_taxonomic_groups ()
 
 (* ========================================================================== *)
+(* MIGRATION V13: PHYSICAL SAMPLE & CONTAINER STORAGE                         *)
+(* ========================================================================== *)
+
+let m013_add_plates_container_type_column =
+  (unit ->. unit)
+    "ALTER TABLE plates ADD COLUMN IF NOT EXISTS container_type TEXT NOT NULL \
+     DEFAULT 'Plate'"
+
+let m013_add_plates_container_type_constraint =
+  (unit ->. unit)
+    {|
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conname = 'plates_container_type_check'
+        ) THEN
+          ALTER TABLE plates
+          ADD CONSTRAINT plates_container_type_check
+          CHECK (container_type IN ('Plate', 'Cryovial'));
+        END IF;
+      END $$;
+    |}
+
+let m013_drop_short_id_counters_scope_check =
+  (unit ->. unit)
+    "ALTER TABLE short_id_counters DROP CONSTRAINT IF EXISTS \
+     short_id_counters_scope_check"
+
+let m013_add_short_id_counters_scope_check =
+  (unit ->. unit)
+    "ALTER TABLE short_id_counters ADD CONSTRAINT \
+     short_id_counters_scope_check CHECK (scope IN ('source_sample', \
+     'experimental_sample', 'source_plate', 'experimental_plate', \
+     'storage_unit'))"
+
+let m013_create_storage_units_table =
+  (unit ->. unit)
+    {|
+      CREATE TABLE IF NOT EXISTS storage_units (
+          id SERIAL PRIMARY KEY,
+          uid TEXT NOT NULL UNIQUE,
+          short_id TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          unit_type TEXT NOT NULL CHECK (unit_type IN ('Lab', 'Freezer', 'Shelf', 'Rack', 'Box')),
+          parent_id INT REFERENCES storage_units(id) ON DELETE RESTRICT,
+          parent_slot TEXT,
+          layout_kind TEXT NOT NULL DEFAULT 'Unslotted' CHECK (layout_kind IN ('Unslotted', 'Grid', 'Stack')),
+          layout_rows INT,
+          layout_cols INT,
+          notes TEXT,
+          metadata JSONB DEFAULT NULL,
+          created_at REAL NOT NULL,
+          updated_at REAL NOT NULL DEFAULT (extract(epoch from now())),
+          CONSTRAINT storage_units_layout_check CHECK (
+            (layout_kind = 'Unslotted' AND layout_rows IS NULL AND layout_cols IS NULL) OR
+            (layout_kind = 'Grid' AND layout_rows BETWEEN 1 AND 26 AND layout_cols BETWEEN 1 AND 99) OR
+            (layout_kind = 'Stack' AND layout_rows BETWEEN 1 AND 200 AND layout_cols IS NULL)
+          )
+      );
+    |}
+
+let m013_drop_storage_units_trigger =
+  (unit ->. unit)
+    "DROP TRIGGER IF EXISTS update_storage_units_updated_at ON storage_units;"
+
+let m013_attach_storage_units_trigger =
+  (unit ->. unit)
+    {|
+      CREATE TRIGGER update_storage_units_updated_at
+      BEFORE UPDATE ON storage_units
+      FOR EACH ROW
+      EXECUTE PROCEDURE update_updated_at_column();
+    |}
+
+let m013_storage_units_indices =
+  [
+    (unit ->. unit)
+      "CREATE INDEX IF NOT EXISTS idx_storage_units_parent ON storage_units \
+       (parent_id)";
+    (unit ->. unit)
+      "CREATE INDEX IF NOT EXISTS idx_storage_units_type ON storage_units \
+       (unit_type)";
+    (unit ->. unit)
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_storage_units_parent_slot ON \
+       storage_units (parent_id, UPPER(parent_slot)) WHERE parent_id IS NOT \
+       NULL AND parent_slot IS NOT NULL";
+  ]
+
+let m013_create_storage_locations_table =
+  (unit ->. unit)
+    {|
+      CREATE TABLE IF NOT EXISTS storage_locations (
+          id SERIAL PRIMARY KEY,
+          uid TEXT NOT NULL UNIQUE,
+          plate_id INT NOT NULL UNIQUE REFERENCES plates(id) ON DELETE CASCADE,
+          storage_unit_id INT NOT NULL REFERENCES storage_units(id) ON DELETE RESTRICT,
+          slot TEXT,
+          notes TEXT,
+          metadata JSONB DEFAULT NULL,
+          created_at REAL NOT NULL,
+          updated_at REAL NOT NULL DEFAULT (extract(epoch from now()))
+      );
+    |}
+
+let m013_drop_storage_locations_trigger =
+  (unit ->. unit)
+    "DROP TRIGGER IF EXISTS update_storage_locations_updated_at ON \
+     storage_locations;"
+
+let m013_attach_storage_locations_trigger =
+  (unit ->. unit)
+    {|
+      CREATE TRIGGER update_storage_locations_updated_at
+      BEFORE UPDATE ON storage_locations
+      FOR EACH ROW
+      EXECUTE PROCEDURE update_updated_at_column();
+    |}
+
+let m013_storage_locations_indices =
+  [
+    (unit ->. unit)
+      "CREATE INDEX IF NOT EXISTS idx_storage_locations_unit ON \
+       storage_locations (storage_unit_id)";
+    (unit ->. unit)
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_storage_locations_unique_slot ON \
+       storage_locations (storage_unit_id, UPPER(slot)) WHERE slot IS NOT NULL";
+  ]
+
+let m013_seed_storage_unit_templates =
+  (unit ->. unit)
+    {|
+      INSERT INTO system_settings (key, value, description)
+      VALUES (
+        'storage_unit_templates',
+        '[
+          {"name": "9x9 Cryobox (81-slot)", "unit_type": "Box", "layout_kind": "Grid", "layout_rows": 9, "layout_cols": 9},
+          {"name": "10x10 Cryobox (100-slot)", "unit_type": "Box", "layout_kind": "Grid", "layout_rows": 10, "layout_cols": 10},
+          {"name": "8x12 SBS Tube Rack (96-slot)", "unit_type": "Box", "layout_kind": "Grid", "layout_rows": 8, "layout_cols": 12},
+          {"name": "12-Slot Plate Tower Rack", "unit_type": "Rack", "layout_kind": "Stack", "layout_rows": 12},
+          {"name": "4-Box Freezer Rack", "unit_type": "Rack", "layout_kind": "Stack", "layout_rows": 4},
+          {"name": "Standard Freezer Shelf", "unit_type": "Shelf", "layout_kind": "Unslotted"}
+        ]'::jsonb,
+        'Reusable storage unit geometry templates for creating racks, boxes, and shelves'
+      )
+      ON CONFLICT (key) DO NOTHING;
+    |}
+
+let m013_sample_storage (module Conn : Caqti_lwt.CONNECTION) =
+  let exec_all queries =
+    Lwt_list.fold_left_s
+      (fun acc q ->
+        match acc with
+        | Error e -> Lwt.return (Error e)
+        | Ok () -> Conn.exec q ())
+      (Ok ()) queries
+  in
+  let* () = Conn.exec m013_add_plates_container_type_column () in
+  let* () = Conn.exec m013_add_plates_container_type_constraint () in
+  let* () = Conn.exec m013_drop_short_id_counters_scope_check () in
+  let* () = Conn.exec m013_add_short_id_counters_scope_check () in
+  let* () = Conn.exec m013_create_storage_units_table () in
+  let* () = Conn.exec m013_drop_storage_units_trigger () in
+  let* () = Conn.exec m013_attach_storage_units_trigger () in
+  let* () = exec_all m013_storage_units_indices in
+  let* () = Conn.exec m013_create_storage_locations_table () in
+  let* () = Conn.exec m013_drop_storage_locations_trigger () in
+  let* () = Conn.exec m013_attach_storage_locations_trigger () in
+  let* () = exec_all m013_storage_locations_indices in
+  Conn.exec m013_seed_storage_unit_templates ()
+
+(* ========================================================================== *)
 (* MIGRATION REGISTRY AND RUNNER                                              *)
 (* ========================================================================== *)
 
@@ -950,6 +1121,7 @@ let migrations =
       name = "strain_classification";
       up = m012_strain_classification;
     };
+    { version = 13; name = "sample_storage"; up = m013_sample_storage };
   ]
 
 (** [run ()] executes all pending database schema migrations. *)
