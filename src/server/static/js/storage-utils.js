@@ -187,10 +187,8 @@ window.StorageUI = {
   /**
    * Renders a 2D Grid or 1D Vertical Stack graphic for a storage unit.
    * options: {
-   *   compact?: boolean,
    *   highlightSlot?: string,
    *   selectedSlot?: string,
-   *   allowClickOccupied?: boolean,
    *   onSelectEmptySlot?: (slot: string) => void,
    *   onClickOccupant?: (occupantInfo) => void
    * }
@@ -198,7 +196,6 @@ window.StorageUI = {
   renderSlotGraphic(containerEl, unitDetail, options = {}) {
     if (!containerEl || !unitDetail || !unitDetail.unit) return;
     const unit = unitDetail.unit;
-    const compact = !!options.compact;
     const highlightUpper = options.highlightSlot ? String(options.highlightSlot).trim().toUpperCase() : null;
     const selectedUpper = options.selectedSlot ? String(options.selectedSlot).trim().toUpperCase() : null;
 
@@ -244,7 +241,7 @@ window.StorageUI = {
 
     if (unit.layout_kind === 'Stack') {
       const rows = unit.layout_rows || 0;
-      let html = `<div class="storage-stack-graphic ${compact ? 'is-compact' : ''}">`;
+      let html = `<div class="storage-stack-graphic">`;
       for (let i = 1; i <= rows; i++) {
         const slot = String(i);
         const occ = occupantBySlot[slot];
@@ -263,12 +260,12 @@ window.StorageUI = {
             contentHtml = `<span>🔒 Occupied</span>`;
             title = `Slot ${slot}: Occupied (another project)`;
           } else if (occ.kind === 'unit') {
-            contentHtml = `<span>${this.unitIcon(occ.unit.unit_type)} <strong>${UIUtils.escapeHTML(occ.short_id)}</strong> ${compact ? '' : '· ' + UIUtils.escapeHTML(occ.label)}</span>`;
+            contentHtml = `<span>${this.unitIcon(occ.unit.unit_type)} <strong>${UIUtils.escapeHTML(occ.short_id)}</strong> · ${UIUtils.escapeHTML(occ.label)}</span>`;
             title = `Slot ${slot}: ${occ.unit.unit_type} ${occ.short_id} — ${occ.label}`;
           } else {
             const p = occ.placement;
             const icon = p.container_type === 'Cryovial' ? '🧪' : '🧫';
-            contentHtml = `<span>${icon} <strong>${UIUtils.escapeHTML(occ.short_id)}</strong> ${compact ? '' : '· ' + UIUtils.escapeHTML(occ.label)}</span>`;
+            contentHtml = `<span>${icon} <strong>${UIUtils.escapeHTML(occ.short_id)}</strong> · ${UIUtils.escapeHTML(occ.label)}</span>`;
             title = `Slot ${slot}: ${p.container_type} ${occ.short_id} — ${occ.label}`;
           }
         }
@@ -284,7 +281,7 @@ window.StorageUI = {
     } else if (unit.layout_kind === 'Grid') {
       const rows = unit.layout_rows || 0;
       const cols = unit.layout_cols || 0;
-      let html = `<div class="storage-grid-scroll"><div class="storage-grid-graphic ${compact ? 'is-compact' : ''}" style="grid-template-columns: ${compact ? '22px' : '28px'} repeat(${cols}, minmax(${compact ? '22px' : '44px'}, 1fr));">`;
+      let html = `<div class="storage-grid-scroll"><div class="storage-grid-graphic" style="grid-template-columns: 28px repeat(${cols}, minmax(44px, 1fr));">`;
       // Top-left corner + column headers
       html += `<div class="storage-grid-header"></div>`;
       for (let c = 1; c <= cols; c++) {
@@ -308,18 +305,14 @@ window.StorageUI = {
           let title = `${coord}: Empty`;
           if (occ) {
             if (occ.redacted) {
-              inner = compact ? `<span class="storage-cell-coord">🔒</span>` : `<span class="storage-cell-coord">${coord}</span><span class="storage-cell-sub">🔒</span>`;
+              inner = `<span class="storage-cell-coord">${coord}</span><span class="storage-cell-sub">🔒</span>`;
               title = `${coord}: Occupied (another project)`;
             } else if (occ.kind === 'unit') {
-              inner = compact
-                ? `<span class="storage-cell-coord">${coord}</span>`
-                : `<span class="storage-cell-coord">${coord}</span><span class="storage-cell-sub">${UIUtils.escapeHTML(occ.short_id)}</span>`;
+              inner = `<span class="storage-cell-coord">${coord}</span><span class="storage-cell-sub">${UIUtils.escapeHTML(occ.short_id)}</span>`;
               title = `${coord}: ${occ.unit.unit_type} ${occ.short_id} — ${occ.label}`;
             } else {
               const p = occ.placement;
-              inner = compact
-                ? `<span class="storage-cell-coord">${coord}</span>`
-                : `<span class="storage-cell-coord">${coord}</span><span class="storage-cell-sub">${UIUtils.escapeHTML(occ.short_id)}</span>`;
+              inner = `<span class="storage-cell-coord">${coord}</span><span class="storage-cell-sub">${UIUtils.escapeHTML(occ.short_id)}</span>`;
               title = `${coord}: ${p.container_type} ${occ.short_id} — ${occ.label}`;
             }
           }
@@ -647,10 +640,10 @@ window.StorageUI = {
   },
 
   /**
-   * Atomic 1-step "Freeze / Create Cryovial & Store" modal.
-   * Works either from Sample Details (preset sample) OR from an empty Box slot (presetUnit + presetSlot).
+   * Atomic 1-step "Freeze / Create Cryovial & Store" modal launched from Sample Details.
    */
-  async openCreateCryovialModal({ sample, presetUnitDetail, presetSlot, onCreated }) {
+  async openCreateCryovialModal({ sample, onCreated }) {
+    if (!sample) return;
     const modal = document.createElement('div');
     modal.className = 'modal';
     modal.style.display = 'block';
@@ -663,14 +656,14 @@ window.StorageUI = {
         </p>
 
         <div class="form-container" style="margin-top: 0.75rem;">
-          ${sample
-            ? `<div class="input-group"><label>Sample</label><input type="text" value="${UIUtils.escapeHTML(sample.short_id)} (${UIUtils.escapeHTML(sample.sample_type)})" disabled></div>`
-            : `<div class="input-group"><label for="cryo-sample-ident">Sample Short ID / ID <span style="color:red">*</span></label><input type="text" id="cryo-sample-ident" placeholder="Scan or enter Sample Short ID (e.g. UCR-003-0001)"></div>`
-          }
+          <div class="input-group">
+            <label>Sample</label>
+            <input type="text" value="${UIUtils.escapeHTML(sample.short_id)} (${UIUtils.escapeHTML(sample.sample_type)})" disabled>
+          </div>
 
           <div class="input-group">
             <label for="cryo-name-input">Cryovial Label Name</label>
-            <input type="text" id="cryo-name-input" placeholder="e.g. Rhodotorula Master Stock #1" value="${sample ? UIUtils.escapeHTML(sample.short_id + ' Cryovial') : ''}">
+            <input type="text" id="cryo-name-input" placeholder="e.g. Rhodotorula Master Stock #1" value="${UIUtils.escapeHTML(sample.short_id + ' Cryovial')}">
           </div>
 
           <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;">
@@ -697,7 +690,7 @@ window.StorageUI = {
           <div style="display: flex; gap: 12px; margin-top: 1rem; flex-wrap: wrap;">
             <div class="input-group" style="flex: 1; min-width: 160px; margin-bottom: 0;">
               <label for="cryo-slot-input">Slot</label>
-              <input type="text" id="cryo-slot-input" placeholder="Click slot above or type e.g. B4" value="${presetSlot ? UIUtils.escapeHTML(presetSlot) : ''}">
+              <input type="text" id="cryo-slot-input" placeholder="Click slot above or type e.g. B4">
             </div>
             <div class="input-group" style="flex: 2; min-width: 200px; margin-bottom: 0;">
               <label for="cryo-notes-input">Notes (optional)</label>
@@ -724,7 +717,6 @@ window.StorageUI = {
     modal.querySelector('.cryo-cancel-btn').onclick = close;
     modal.addEventListener('click', e => { if (e.target === modal) close(); });
 
-    const sampleInput = modal.querySelector('#cryo-sample-ident');
     const nameInput = modal.querySelector('#cryo-name-input');
     const scanInput = modal.querySelector('#cryo-scan-unit');
     const scanBtn = modal.querySelector('#cryo-scan-btn');
@@ -781,9 +773,6 @@ window.StorageUI = {
           const shortPath = this.formatShortPath(e.path, e.unit.short_id, null);
           return `<option value="${e.unit.id}">${UIUtils.escapeHTML(shortPath)} — ${UIUtils.escapeHTML(e.unit.name)}</option>`;
         }).join('');
-      if (presetUnitDetail) {
-        showDetail(presetUnitDetail);
-      }
     } catch (e) {
       UIUtils.handleError(e, 'Failed to load storage units.');
     }
@@ -798,11 +787,6 @@ window.StorageUI = {
     });
 
     saveBtn.addEventListener('click', async () => {
-      const targetSampleIdent = sample ? String(sample.id) : (sampleInput ? sampleInput.value.trim() : '');
-      if (!targetSampleIdent) {
-        UIUtils.showToast('Please enter a sample Short ID.', 'warning');
-        return;
-      }
       if (currentDetail && currentDetail.unit.layout_kind !== 'Unslotted' && !slotInput.value.trim()) {
         UIUtils.showToast('Please click or enter a slot for this arrayed storage unit.', 'warning');
         return;
@@ -816,7 +800,7 @@ window.StorageUI = {
           slot: slotInput.value.trim() || null,
           notes: notesInput.value.trim() || null
         };
-        const res = await ApiUtils.request(`/api/v1/samples/${encodeURIComponent(targetSampleIdent)}/cryovials`, {
+        const res = await ApiUtils.request(`/api/v1/samples/${encodeURIComponent(String(sample.id))}/cryovials`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)

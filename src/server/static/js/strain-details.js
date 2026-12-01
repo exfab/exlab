@@ -143,14 +143,13 @@ async function loadStrainDetailsPage(mainElement, strainId) {
     if (strainStorageEntries && strainStorageEntries.length > 0) {
       const stBody = strainStorageEntries.map(entry => {
         const slot = entry.location.slot;
-        const href = StorageUI.buildStorageHref(entry.unit.short_id, slot);
         return `
           <tr>
             <td><a href="/samples/${entry.sample_id}?from=strain&context_id=${s.id}&context_name=${encodeURIComponent(s.strain_name)}" class="id-link">${UIUtils.escapeHTML(entry.sample_short_id)}</a></td>
             <td><a href="/plates/${entry.plate_id}" class="id-link">${UIUtils.escapeHTML(entry.plate_short_id)}</a> <small class="text-secondary">${UIUtils.escapeHTML(StorageUI.formatContainerType(entry.container_type))} · ${UIUtils.escapeHTML(entry.plate_name)}</small></td>
             <td><code>${UIUtils.escapeHTML(entry.well_coordinate)}</code></td>
             <td>${StorageUI.formatStorageLinkHtml(entry, { from: 'strain', contextId: s.id, contextName: s.strain_name })}</td>
-            <td><button type="button" class="secondary-button artifact-btn-sm strain-storage-map-btn" data-unit="${UIUtils.escapeHTML(entry.unit.short_id)}" data-slot="${UIUtils.escapeHTML(slot || '')}" data-title="${UIUtils.escapeHTML(entry.plate_short_id + ' — ' + entry.plate_name)}"><span class="emoji">🗺️</span> Map</button></td>
+            <td><button type="button" class="secondary-button artifact-btn-sm strain-storage-map-btn" data-unit="${UIUtils.escapeHTML(entry.unit.short_id)}" data-slot="${UIUtils.escapeHTML(slot || '')}"><span class="emoji">🗺️</span> Map</button></td>
           </tr>
         `;
       }).join('');

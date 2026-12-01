@@ -445,7 +445,6 @@ async function loadSampleDetailsPage(mainElement, sampleId) {
         const plateUrl = `/plates/${l.plate_id}?from=sample&context_id=${state.sampleId}&context_name=${encodeURIComponent(state.sample.short_id || state.sample.id)}`;
         if (entry) {
           const slot = entry.location.slot;
-          const href = StorageUI.buildStorageHref(entry.unit.short_id, slot);
           return `
             <li class="card" style="padding: 8px 12px;">
               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
@@ -453,7 +452,7 @@ async function loadSampleDetailsPage(mainElement, sampleId) {
                   <a href="${plateUrl}" class="id-link">${UIUtils.escapeHTML(entry.plate_short_id)}</a>
                   <span class="text-secondary">· ${UIUtils.escapeHTML(StorageUI.formatContainerType(entry.container_type))} · ${UIUtils.escapeHTML(entry.plate_name)} · Well ${UIUtils.escapeHTML(l.well_coordinate)}</span>
                 </div>
-                <button type="button" class="secondary-button artifact-btn-sm sample-storage-map-btn" data-unit="${UIUtils.escapeHTML(entry.unit.short_id)}" data-slot="${UIUtils.escapeHTML(slot || '')}" data-title="${UIUtils.escapeHTML(entry.plate_short_id + ' — ' + entry.plate_name)}"><span class="emoji">🗺️</span> Map</button>
+                <button type="button" class="secondary-button artifact-btn-sm sample-storage-map-btn" data-unit="${UIUtils.escapeHTML(entry.unit.short_id)}" data-slot="${UIUtils.escapeHTML(slot || '')}"><span class="emoji">🗺️</span> Map</button>
               </div>
               <div style="margin-top: 5px;">
                 ${StorageUI.formatStorageLinkHtml(entry, { from: 'sample', contextId: state.sampleId, contextName: state.sample?.short_id || '' })}

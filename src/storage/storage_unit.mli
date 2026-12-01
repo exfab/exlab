@@ -3,8 +3,6 @@
 
 open Exlab_core.Types
 
-val unit_t : storage_unit Caqti_type.t
-
 val get_all_paths_map_tx :
   (module Caqti_lwt.CONNECTION) ->
   ( (int, storage_unit * storage_path_node list * string) Hashtbl.t,
@@ -41,7 +39,6 @@ val get_path_tx :
   int ->
   (storage_path_node list, [> Caqti_error.t ]) result Lwt.t
 
-val get_all : unit -> (storage_unit list, [> Caqti_error.t ]) result Lwt.t
 val get_by_id : int -> (storage_unit option, [> Caqti_error.t ]) result Lwt.t
 
 val get_by_uid :
@@ -50,9 +47,7 @@ val get_by_uid :
 val get_by_short_id :
   string -> (storage_unit option, [> Caqti_error.t ]) result Lwt.t
 
-val get_children :
-  int option -> (storage_unit list, [> Caqti_error.t ]) result Lwt.t
-
+val get_children : int -> (storage_unit list, [> Caqti_error.t ]) result Lwt.t
 val get_path : int -> (storage_path_node list, [> Caqti_error.t ]) result Lwt.t
 
 val get_all_with_counts :

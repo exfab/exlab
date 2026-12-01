@@ -2370,16 +2370,6 @@ table.dataTable tr.dt-hasChild td.dt-control::before {
   font-size: 0.9rem;
 }
 
-.storage-code-pill {
-  font-family: var(--font-mono, monospace);
-  font-size: 0.82rem;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: var(--bg-dark-2);
-  border: 1px solid var(--border-color);
-  color: var(--text-primary);
-}
-
 .storage-inline-link {
   text-decoration: none;
   color: var(--color-accent, #58a6ff);
@@ -2408,18 +2398,6 @@ table.dataTable tr.dt-hasChild td.dt-control::before {
   color: var(--color-accent, #58a6ff);
 }
 
-.storage-hierarchy-tree {
-  margin-top: 0.5rem;
-}
-
-.storage-hierarchy-tree > details {
-  border-bottom: 1px solid var(--border-color);
-}
-
-.storage-hierarchy-tree > details:last-child {
-  border-bottom: none;
-}
-
 .storage-tree-label {
   font-family: inherit !important;
   min-width: 0;
@@ -2443,17 +2421,6 @@ table.dataTable tr.dt-hasChild td.dt-control::before {
   font-size: 0.78rem;
   font-weight: 400;
   color: var(--text-secondary);
-}
-
-.storage-tree-leaf-spacer {
-  display: inline-block;
-  width: 14px;
-  flex-shrink: 0;
-}
-
-.storage-hierarchy-tree summary.is-filter-match,
-.storage-hierarchy-tree .artifact-file-row.is-filter-match {
-  background-color: rgba(56, 139, 253, 0.08);
 }
 
 /* --- Split-Pane Freezer Browser (/storage) --- */
@@ -2725,12 +2692,6 @@ table.dataTable tr.dt-hasChild td.dt-control::before {
   overflow: hidden;
 }
 
-.storage-grid-graphic.is-compact .storage-grid-cell {
-  min-height: 24px;
-  padding: 1px;
-  font-size: 0.68rem;
-}
-
 .storage-grid-cell:hover {
   border-color: var(--color-accent, #58a6ff);
   transform: translateY(-1px);
@@ -2800,11 +2761,6 @@ table.dataTable tr.dt-hasChild td.dt-control::before {
   color: var(--text-primary);
   cursor: pointer;
   text-align: left;
-}
-
-.storage-stack-graphic.is-compact .storage-stack-slot {
-  padding: 4px 8px;
-  font-size: 0.82rem;
 }
 
 .storage-stack-slot.is-occupied {
