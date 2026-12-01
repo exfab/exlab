@@ -99,12 +99,6 @@ let get_by_short_id_query =
        "SELECT %s FROM storage_units WHERE UPPER(short_id) = UPPER(?)"
        select_fields)
 
-let get_root_children_query =
-  (unit ->* unit_t)
-    (Printf.sprintf
-       "SELECT %s FROM storage_units WHERE parent_id IS NULL ORDER BY id ASC"
-       select_fields)
-
 let get_children_query =
   (int ->* unit_t)
     (Printf.sprintf
@@ -304,11 +298,6 @@ let sort_units_naturally units =
         else Exlab_core.String_utils.natural_compare a.name b.name)
     units
 
-let get_all () =
-  Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
-      let* rows = Conn.collect_list get_all_query () in
-      Lwt_result.return (sort_units_naturally rows))
-
 let get_by_id id =
   Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
       Conn.find_opt get_by_id_query id)
@@ -321,13 +310,9 @@ let get_by_short_id short_id =
   Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
       Conn.find_opt get_by_short_id_query short_id)
 
-let get_children parent_id_opt =
+let get_children parent_id =
   Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
-      let* rows =
-        match parent_id_opt with
-        | None -> Conn.collect_list get_root_children_query ()
-        | Some pid -> Conn.collect_list get_children_query pid
-      in
+      let* rows = Conn.collect_list get_children_query parent_id in
       Lwt_result.return (sort_units_naturally rows))
 
 let get_path id =

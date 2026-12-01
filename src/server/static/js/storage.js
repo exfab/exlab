@@ -1,6 +1,6 @@
 /* src/server/static/js/storage.js */
 
-async function renderStorageUnitDrawer(drawerEl, { mode, unit, presetParent, presetSlot, allUnits, currentUser, onSaved, onCancel }) {
+async function renderStorageUnitDrawer(drawerEl, { mode, unit, presetParent, presetSlot, allUnits, currentUser, onSaved }) {
   if (!drawerEl) return;
   const isEdit = mode === 'edit' && unit;
   const isManagerOrAdmin = currentUser && (currentUser.role === 'admin' || currentUser.role === 'lab_manager');
@@ -136,7 +136,6 @@ async function renderStorageUnitDrawer(drawerEl, { mode, unit, presetParent, pre
   const closeDrawer = () => {
     drawerEl.style.display = 'none';
     drawerEl.innerHTML = '';
-    if (onCancel) onCancel();
   };
   drawerEl.querySelectorAll('.su-cancel-btn').forEach(btn => { btn.onclick = closeDrawer; });
 
@@ -444,7 +443,6 @@ async function loadStoragePage(mainElement, currentUser) {
   let selectedUnitId = null;
   let expandedIds = new Set();
   let initializedExpanded = false;
-  let inventoryTable = null;
 
   const unitsContainer = document.getElementById('storage-units-tree-container');
   const inspectorContainer = document.getElementById('storage-browser-inspector');
@@ -946,7 +944,6 @@ async function loadStoragePage(mainElement, currentUser) {
       tbody.html(items.map(it => {
         const p = it.plate;
         const slot = it.location.slot;
-        const href = StorageUI.buildStorageHref(it.unit.short_id, slot);
         return `
           <tr>
             <td><a href="/plates/${p.id}" class="id-link">${UIUtils.escapeHTML(p.short_id)}</a></td>
@@ -955,14 +952,14 @@ async function loadStoragePage(mainElement, currentUser) {
             <td>${it.sample_count}</td>
             <td>${StorageUI.formatStorageLinkHtml(it, { from: 'storage' })}</td>
             <td style="white-space: nowrap;">
-              <button type="button" class="secondary-button artifact-btn-sm inv-btn-map" data-unit="${UIUtils.escapeHTML(it.unit.short_id)}" data-slot="${UIUtils.escapeHTML(slot || '')}" data-title="${UIUtils.escapeHTML(p.short_id + ' — ' + p.name)}"><span class="emoji">🗺️</span> Map</button>
+              <button type="button" class="secondary-button artifact-btn-sm inv-btn-map" data-unit="${UIUtils.escapeHTML(it.unit.short_id)}" data-slot="${UIUtils.escapeHTML(slot || '')}"><span class="emoji">🗺️</span> Map</button>
               <button type="button" class="secondary-button artifact-btn-sm inv-btn-move" data-plate-id="${p.id}">Move</button>
             </td>
           </tr>
         `;
       }).join(''));
 
-      inventoryTable = tableEl.DataTable({
+      tableEl.DataTable({
         order: [[4, 'asc']],
         dom: '<"top"lBf>rt<"bottom"ip><"clear">',
         buttons: [

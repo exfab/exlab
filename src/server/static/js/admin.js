@@ -156,7 +156,6 @@ async function loadAdminPage(mainElement) {
                   <option value="Box">Box</option>
                   <option value="Rack">Rack</option>
                   <option value="Shelf">Shelf</option>
-                  <option value="Freezer">Freezer</option>
                 </select>
               </div>
               <div class="select-wrapper" style="min-width: 120px;">

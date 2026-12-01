@@ -133,7 +133,7 @@ let get_storage_unit_handler request =
     let* unit = Api_utils.find_storage_unit_by_identifier identifier in
     let* path = Storage.Storage_unit.get_path unit.id in
     let path_string = Core.Storage_location.format_path path in
-    let* children = Storage.Storage_unit.get_children (Some unit.id) in
+    let* children = Storage.Storage_unit.get_children unit.id in
     let* placed = Storage.Storage_location.get_by_unit_id unit.id in
     let* accessible_projects_opt =
       get_accessible_project_set ~user_id ~user_role
