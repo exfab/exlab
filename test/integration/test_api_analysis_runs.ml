@@ -535,45 +535,45 @@ let test_http_client_timeout_on_stalling_server _switch () =
   let res =
     Lwt_main.run
       (let listen_fd = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-       Lwt_unix.setsockopt listen_fd Unix.SO_REUSEADDR true;
-       let* () =
-         Lwt_unix.bind listen_fd
-           (Unix.ADDR_INET (Unix.inet_addr_of_string "127.0.0.1", 0))
-       in
-       Lwt_unix.listen listen_fd 4;
-       let port =
-         match Lwt_unix.getsockname listen_fd with
-         | Unix.ADDR_INET (_, p) -> p
-         | _ -> Alcotest.fail "Expected INET socket"
-       in
        let accepted_fd_ref = ref None in
-       let server_bg =
-         let* client_fd, _ = Lwt_unix.accept listen_fd in
-         accepted_fd_ref := Some client_fd;
-         (* Deliberately stall without sending any HTTP bytes *)
-         Lwt_unix.sleep 5.0
-       in
-       Lwt.async (fun () ->
-           Lwt.catch (fun () -> server_bg) (fun _ -> Lwt.return ()));
-       let url = Printf.sprintf "http://127.0.0.1:%d/stall" port in
-       let* r =
-         Lwt.pick
-           [
-             Exlab_server.Http_client.get_string ~timeout:0.12 url;
-             (let* () = Lwt_unix.sleep 0.6 in
-              Lwt.return (Error "TEST_HARNESS_HUNG"));
-           ]
-       in
-       let* () =
-         Lwt.catch (fun () -> Lwt_unix.close listen_fd) (fun _ -> Lwt.return ())
-       in
-       let* () =
-         match !accepted_fd_ref with
-         | Some cfd ->
-             Lwt.catch (fun () -> Lwt_unix.close cfd) (fun _ -> Lwt.return ())
-         | None -> Lwt.return ()
-       in
-       Lwt.return r)
+       Lwt.finalize
+         (fun () ->
+           Lwt_unix.setsockopt listen_fd Unix.SO_REUSEADDR true;
+           let* () =
+             Lwt_unix.bind listen_fd
+               (Unix.ADDR_INET (Unix.inet_addr_of_string "127.0.0.1", 0))
+           in
+           Lwt_unix.listen listen_fd 4;
+           let port =
+             match Lwt_unix.getsockname listen_fd with
+             | Unix.ADDR_INET (_, p) -> p
+             | _ -> Alcotest.fail "Expected INET socket"
+           in
+           let server_bg =
+             let* client_fd, _ = Lwt_unix.accept listen_fd in
+             accepted_fd_ref := Some client_fd;
+             (* Deliberately stall without sending any HTTP bytes *)
+             Lwt_unix.sleep 5.0
+           in
+           Lwt.async (fun () ->
+               Lwt.catch (fun () -> server_bg) (fun _ -> Lwt.return ()));
+           let url = Printf.sprintf "http://127.0.0.1:%d/stall" port in
+           Lwt.pick
+             [
+               Exlab_server.Http_client.get_string ~timeout:0.12 url;
+               (let* () = Lwt_unix.sleep 0.6 in
+                Lwt.return (Error "TEST_HARNESS_HUNG"));
+             ])
+         (fun () ->
+           let* () =
+             Lwt.catch
+               (fun () -> Lwt_unix.close listen_fd)
+               (fun _ -> Lwt.return ())
+           in
+           match !accepted_fd_ref with
+           | Some cfd ->
+               Lwt.catch (fun () -> Lwt_unix.close cfd) (fun _ -> Lwt.return ())
+           | None -> Lwt.return ()))
   in
   match res with
   | Ok _ -> Alcotest.fail "Expected timeout error on stalling server"
@@ -653,55 +653,62 @@ let test_http_client_rejects_untrusted_tls_cert _switch () =
     write_temp_pem "exlab_test_key_" untrusted_self_signed_key_pem
   in
   let res =
-    Lwt_main.run
-      (let server_ctx =
-         Ssl.create_context (Ssl.SSLv23 [@alert "-deprecated"])
-           Ssl.Server_context
-       in
-       Ssl.use_certificate server_ctx cert_file key_file;
-       let listen_fd = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-       Lwt_unix.setsockopt listen_fd Unix.SO_REUSEADDR true;
-       let* () =
-         Lwt_unix.bind listen_fd
-           (Unix.ADDR_INET (Unix.inet_addr_of_string "127.0.0.1", 0))
-       in
-       Lwt_unix.listen listen_fd 4;
-       let port =
-         match Lwt_unix.getsockname listen_fd with
-         | Unix.ADDR_INET (_, p) -> p
-         | _ -> Alcotest.fail "Expected INET socket"
-       in
-       let server_bg =
-         let* client_fd, _ = Lwt_unix.accept listen_fd in
-         Lwt.finalize
-           (fun () ->
-             let* ssl_sock = Lwt_ssl.ssl_accept client_fd server_ctx in
-             let resp =
-               Bytes.of_string
-                 "HTTP/1.1 200 OK\r\n\
-                  Content-Length: 2\r\n\
-                  Connection: close\r\n\
-                  \r\n\
-                  OK"
-             in
-             let* _ = Lwt_ssl.write ssl_sock resp 0 (Bytes.length resp) in
-             Lwt_ssl.ssl_shutdown ssl_sock)
-           (fun () ->
-             Lwt.catch
-               (fun () -> Lwt_unix.close client_fd)
-               (fun _ -> Lwt.return ()))
-       in
-       Lwt.async (fun () ->
-           Lwt.catch (fun () -> server_bg) (fun _ -> Lwt.return ()));
-       let url = Printf.sprintf "https://127.0.0.1:%d/untrusted" port in
-       let* r = Exlab_server.Http_client.get_string ~timeout:2.0 url in
-       let* () =
-         Lwt.catch (fun () -> Lwt_unix.close listen_fd) (fun _ -> Lwt.return ())
-       in
-       Lwt.return r)
+    Fun.protect
+      ~finally:(fun () ->
+        (try Sys.remove cert_file with _ -> ());
+        try Sys.remove key_file with _ -> ())
+      (fun () ->
+        Lwt_main.run
+          (let server_ctx =
+             Ssl.create_context (Ssl.SSLv23 [@alert "-deprecated"])
+               Ssl.Server_context
+           in
+           Ssl.use_certificate server_ctx cert_file key_file;
+           let listen_fd = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+           Lwt.finalize
+             (fun () ->
+               Lwt_unix.setsockopt listen_fd Unix.SO_REUSEADDR true;
+               let* () =
+                 Lwt_unix.bind listen_fd
+                   (Unix.ADDR_INET (Unix.inet_addr_of_string "127.0.0.1", 0))
+               in
+               Lwt_unix.listen listen_fd 4;
+               let port =
+                 match Lwt_unix.getsockname listen_fd with
+                 | Unix.ADDR_INET (_, p) -> p
+                 | _ -> Alcotest.fail "Expected INET socket"
+               in
+               let server_bg =
+                 let* client_fd, _ = Lwt_unix.accept listen_fd in
+                 Lwt.finalize
+                   (fun () ->
+                     let* ssl_sock = Lwt_ssl.ssl_accept client_fd server_ctx in
+                     let resp =
+                       Bytes.of_string
+                         "HTTP/1.1 200 OK\r\n\
+                          Content-Length: 2\r\n\
+                          Connection: close\r\n\
+                          \r\n\
+                          OK"
+                     in
+                     let* _ =
+                       Lwt_ssl.write ssl_sock resp 0 (Bytes.length resp)
+                     in
+                     Lwt_ssl.ssl_shutdown ssl_sock)
+                   (fun () ->
+                     Lwt.catch
+                       (fun () -> Lwt_unix.close client_fd)
+                       (fun _ -> Lwt.return ()))
+               in
+               Lwt.async (fun () ->
+                   Lwt.catch (fun () -> server_bg) (fun _ -> Lwt.return ()));
+               let url = Printf.sprintf "https://127.0.0.1:%d/untrusted" port in
+               Exlab_server.Http_client.get_string ~timeout:2.0 url)
+             (fun () ->
+               Lwt.catch
+                 (fun () -> Lwt_unix.close listen_fd)
+                 (fun _ -> Lwt.return ()))))
   in
-  (try Sys.remove cert_file with _ -> ());
-  (try Sys.remove key_file with _ -> ());
   match res with
   | Ok (status, body) ->
       Alcotest.fail

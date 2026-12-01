@@ -55,11 +55,6 @@ let test_create_with_metadata _switch () =
     |> Yojson.Safe.Util.to_string
   in
   Alcotest.(check string) "Should retain client metadata" "Acme Corp" client;
-  let _ =
-    Dream.test Test_utils.admin_app
-      (Test_utils.json_put ~path:"/api/v1/settings/project_metadata_template"
-         ~body:{|{"value": []}|})
-  in
   Lwt.return ()
 
 let test_create_without_metadata _switch () =
