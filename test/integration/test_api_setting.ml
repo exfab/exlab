@@ -12,16 +12,6 @@ let test_get_setting _switch () =
   Lwt.return ()
 
 let test_put_setting_admin _switch () =
-  let prev_res =
-    Dream.test Test_utils.admin_app
-      (Test_utils.json_get ~path:"/api/v1/settings/project_metadata_template")
-  in
-  let* prev_body_opt =
-    if Dream.status prev_res |> Dream.status_to_int = 200 then
-      let* s = Dream.body prev_res in
-      Lwt.return (Some s)
-    else Lwt.return None
-  in
   let body =
     {| { "value": [{"key": "Client", "field_type": "String"}, {"key": "Priority", "field_type": "String"}], "description": "Template keys" } |}
   in
@@ -32,12 +22,16 @@ let test_put_setting_admin _switch () =
   Alcotest.(check int)
     "Should return 204 for valid PUT as admin" 204
     (Dream.status response |> Dream.status_to_int);
-  let restore_val = Option.value ~default:"[]" prev_body_opt in
-  let restore_req =
-    Test_utils.json_put ~path:"/api/v1/settings/project_metadata_template"
-      ~body:(Printf.sprintf {|{"value": %s}|} restore_val)
+  let get_res =
+    Dream.test Test_utils.admin_app
+      (Test_utils.json_get ~path:"/api/v1/settings/project_metadata_template")
   in
-  let _ = Dream.test Test_utils.admin_app restore_req in
+  Alcotest.(check int)
+    "Should return 200 when reading updated setting" 200
+    (Dream.status get_res |> Dream.status_to_int);
+  let* get_body = Dream.body get_res in
+  let items = Yojson.Safe.from_string get_body |> Yojson.Safe.Util.to_list in
+  Alcotest.(check int) "Updated template has 2 keys" 2 (List.length items);
   Lwt.return ()
 
 let test_put_setting_unauthorized _switch () =
