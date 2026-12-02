@@ -535,15 +535,20 @@ async function loadProjectDetailsPage(mainElement, projectId) {
         
         let valueInputHtml = '';
         if (def && typeof def.field_type === 'object' && def.field_type[0] === 'Enum') {
-            const options = def.field_type[1];
-            const optionsHtml = options.map(opt => `<option value="${opt}" ${opt === displayVal ? 'selected' : ''}>${opt}</option>`).join('');
+            const options = Array.isArray(def.field_type[1]) ? def.field_type[1] : [];
+            const hasLegacy = displayVal && !options.includes(displayVal);
+            const optionsHtml = options.map(opt =>
+              `<option value="${UIUtils.escapeHTML(opt)}" ${opt === displayVal ? 'selected' : ''}>${UIUtils.escapeHTML(opt)}</option>`
+            ).join('') + (hasLegacy
+              ? `<option value="${UIUtils.escapeHTML(displayVal)}" selected>${UIUtils.escapeHTML(displayVal)} (legacy)</option>`
+              : '');
             valueInputHtml = `
                 <select class="meta-value" style="flex-grow: 1; margin-bottom: 0;">
                     <option value="">Select a value...</option>
                     ${optionsHtml}
                 </select>`;
         } else {
-             valueInputHtml = `<input type="text" class="meta-value" placeholder="Value" value="${displayVal}" style="flex-grow: 1;">`;
+             valueInputHtml = `<input type="text" class="meta-value" placeholder="Value" value="${UIUtils.escapeHTML(String(displayVal))}" style="flex-grow: 1;">`;
         }
         
         const rowId = 'edit-meta-' + Math.random().toString(36).substr(2, 5);
