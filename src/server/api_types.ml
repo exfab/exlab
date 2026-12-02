@@ -475,6 +475,29 @@ module Setting = struct
     description : string option; [@yojson.option]
   }
   [@@deriving yojson]
+
+  type metadata_key_usage_entry = { key : string; affected_count : int }
+  [@@deriving yojson]
+
+  type metadata_key_usage_response = {
+    scope : string;
+    keys : metadata_key_usage_entry list;
+  }
+  [@@deriving yojson]
+
+  type metadata_key_drop_request = {
+    scope : string;
+    key : string;
+    confirm_key : string;
+  }
+  [@@deriving yojson]
+
+  type metadata_key_drop_response = {
+    scope : string;
+    key : string;
+    updated_count : int;
+  }
+  [@@deriving yojson]
 end
 
 (** {1 Identifier}
