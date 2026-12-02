@@ -60,9 +60,13 @@ let update_community_handler request =
     let* template =
       Api_utils.load_metadata_template "community_metadata_template"
     in
+    let effective_template =
+      Core.Project.template_with_legacy_metadata
+        ~existing_metadata:community.metadata template
+    in
     let* () =
       Lwt.return
-        (Core.Project.validate_metadata req.metadata template
+        (Core.Project.validate_metadata req.metadata effective_template
         |> Result.map_error (fun e -> `Bad_Request e))
     in
     Storage.Community.update ~id:community.id ~name:req.name ~notes:req.notes

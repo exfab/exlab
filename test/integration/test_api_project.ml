@@ -118,6 +118,73 @@ let test_update_project_handles_string_template_and_existing_metadata _switch ()
   Alcotest.(check string) "Status updated to Archived" "Archived" status_after;
   Lwt.return ()
 
+let test_update_project_preserves_retired_enum_option _switch () =
+  (* 1. Create project with Enum option "Pilot" *)
+  let* _ =
+    Test_utils.assert_json_put ~handler
+      ~path:"/api/v1/settings/project_metadata_template"
+      ~body:
+        {|{"value": [{"key": "Application", "field_type": ["Enum", ["Phenotyping", "Pilot"]]}]}|}
+      ~expected_status:204 "Set Enum metadata template with Pilot"
+  in
+  let* create_res =
+    Test_utils.assert_json_post ~handler ~path:"/api/v1/projects"
+      ~body:
+        {|{"name": "Enum Legacy Project", "status": "Active", "metadata": {"Application": "Pilot"}}|}
+      ~expected_status:201 "Create project with Pilot"
+  in
+  let* create_str = Dream.body create_res in
+  let short_id =
+    Yojson.Safe.from_string create_str
+    |> Yojson.Safe.Util.member "short_id"
+    |> Yojson.Safe.Util.to_string
+  in
+
+  (* 2. Edit template to retire "Pilot" and add "NGS Library Prep" *)
+  let* _ =
+    Test_utils.assert_json_put ~handler
+      ~path:"/api/v1/settings/project_metadata_template"
+      ~body:
+        {|{"value": [{"key": "Application", "field_type": ["Enum", ["Phenotyping", "NGS Library Prep"]]}]}|}
+      ~expected_status:204 "Edit Enum template to remove Pilot"
+  in
+
+  (* 3. Updating the existing project while keeping retired "Pilot" succeeds *)
+  let* upd_res =
+    Test_utils.assert_json_put ~handler
+      ~path:(Printf.sprintf "/api/v1/projects/%s" short_id)
+      ~body:
+        {|{"name": "Enum Legacy Project", "description": "Updated", "status": "Active", "metadata": {"Application": "Pilot"}}|}
+      ~expected_status:200
+      "PUT existing project preserves retired Enum option Pilot"
+  in
+  let* upd_str = Dream.body upd_res in
+  let app_after =
+    Yojson.Safe.from_string upd_str
+    |> Yojson.Safe.Util.member "metadata"
+    |> Yojson.Safe.Util.member "Application"
+    |> Yojson.Safe.Util.to_string
+  in
+  Alcotest.(check string) "Legacy Enum option preserved" "Pilot" app_after;
+
+  (* 4. Arbitrary unknown Enum option is still rejected on PUT (400) *)
+  let* _ =
+    Test_utils.assert_json_put ~handler
+      ~path:(Printf.sprintf "/api/v1/projects/%s" short_id)
+      ~body:
+        {|{"name": "Enum Legacy Project", "status": "Active", "metadata": {"Application": "NotAnOption"}}|}
+      ~expected_status:400 "PUT rejects unknown Enum option"
+  in
+
+  (* 5. Creating a NEW project with retired "Pilot" is rejected (400) *)
+  let* _ =
+    Test_utils.assert_json_post ~handler ~path:"/api/v1/projects"
+      ~body:
+        {|{"name": "New Pilot Project", "status": "Active", "metadata": {"Application": "Pilot"}}|}
+      ~expected_status:400 "POST new project rejects retired Enum option"
+  in
+  Lwt.return ()
+
 let suite =
   [
     ( "Project API",
@@ -133,5 +200,8 @@ let suite =
         Alcotest_lwt.test_case
           "Update project with String template and existing metadata" `Quick
           test_update_project_handles_string_template_and_existing_metadata;
+        Alcotest_lwt.test_case
+          "Update project preserves retired Enum metadata option" `Quick
+          test_update_project_preserves_retired_enum_option;
       ] );
   ]
