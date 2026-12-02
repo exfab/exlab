@@ -2985,6 +2985,16 @@ paths:
             type: string
           description: Optional canonical analysis run tool_name override for registered image and colonies_imaged rollups (defaults to preferring raw imager runs).
         - in: query
+          name: metadata_key
+          schema:
+            type: string
+          description: Optional project metadata key to filter projects by (must be paired with metadata_value, e.g. Application).
+        - in: query
+          name: metadata_value
+          schema:
+            type: string
+          description: Single or comma-separated project metadata values matched case-insensitively (use __unset__ to match projects missing metadata_key).
+        - in: query
           name: format
           schema:
             type: string

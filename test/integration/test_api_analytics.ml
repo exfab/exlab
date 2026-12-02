@@ -805,6 +805,229 @@ let test_csv_export_format _switch () =
     (List.exists (fun l -> String.trim l = expected_row) lines);
   Lwt.return ()
 
+let test_metadata_filtering_single_and_multi_value _switch () =
+  let open Lwt.Syntax in
+  let open Yojson.Safe.Util in
+  let tag = unique_tag "AnlMeta1" in
+  let* _ =
+    Test_utils.assert_json_put ~handler
+      ~path:"/api/v1/settings/project_metadata_template"
+      ~body:
+        {|{"value": [{"key": "Application", "field_type": ["Enum", ["Phenotyping", "NGS Library Prep"]]}]}|}
+      ~expected_status:204 "Configure Application Enum metadata template"
+  in
+  let create_project_with_app name app =
+    let* res =
+      Test_utils.assert_json_post ~handler ~path:"/api/v1/projects"
+        ~body:
+          (Printf.sprintf
+             {|{"name": %S, "status": "Active", "metadata": {"Application": %S}}|}
+             name app)
+        ~expected_status:201 ("Create project " ^ name)
+    in
+    let* body = Dream.body res in
+    let j = Yojson.Safe.from_string body in
+    Lwt.return (j |> member "id" |> to_int, j |> member "short_id" |> to_string)
+  in
+  let* proj_pheno_id, proj_pheno_short =
+    create_project_with_app (tag ^ " Pheno") "Phenotyping"
+  in
+  let* proj_ngs_id, proj_ngs_short =
+    create_project_with_app (tag ^ " NGS") "NGS Library Prep"
+  in
+  let* st_yeast =
+    create_strain ~genus:"Rhodotorula" ~species:"mucilaginosa"
+      ~strain_name:(tag ^ "_RM1") ~domain:"Fungi" ~taxonomic_group:"Yeast" ()
+  in
+  let* st_bact =
+    create_strain ~genus:"Bradyrhizobium" ~species:"canariense"
+      ~strain_name:(tag ^ "_BC1") ~domain:"Bacteria" ()
+  in
+  let* _ =
+    create_sample ~project_id:proj_pheno_id ~category:"Source"
+      ~strain_id:st_yeast ()
+  in
+  let* _ =
+    create_sample ~project_id:proj_ngs_id ~category:"Source" ~strain_id:st_bact
+      ()
+  in
+  let* _ =
+    Test_utils.assert_json_post ~handler ~path:"/api/v1/plates"
+      ~body:
+        (Printf.sprintf
+           {|{"name": "%s Pheno Plate", "project_id": %d, "plate_format": "96-well"}|}
+           tag proj_pheno_id)
+      ~expected_status:201 "Create Phenotyping plate"
+  in
+  let* _ =
+    Test_utils.assert_json_post ~handler ~path:"/api/v1/plates"
+      ~body:
+        (Printf.sprintf
+           {|{"name": "%s NGS Plate", "project_id": %d, "plate_format": "96-well"}|}
+           tag proj_ngs_id)
+      ~expected_status:201 "Create NGS plate"
+  in
+
+  (* 1. Filter by Application=phenotyping (case-insensitive) -> only Pheno project *)
+  let* res =
+    Test_utils.assert_json_get ~handler
+      ~path:
+        (Printf.sprintf
+           "/api/v1/analytics/strains-summary?project_id=%s,%s&metadata_key=Application&metadata_value=phenotyping"
+           proj_pheno_short proj_ngs_short)
+      ~expected_status:200 "GET summary filtered by Application=phenotyping"
+  in
+  let* body = Dream.body res in
+  let json = Yojson.Safe.from_string body in
+  let t = json |> member "totals" in
+  Alcotest.(check int)
+    "Only 1 matching project" 1
+    (t |> member "projects_count" |> to_int);
+  Alcotest.(check int)
+    "Only 1 strain from Phenotyping project" 1
+    (t |> member "unique_strains" |> to_int);
+  Alcotest.(check int)
+    "Only 1 plate from Phenotyping project" 1
+    (t |> member "plates_count" |> to_int);
+  let proj_row = json |> member "by_project" |> to_list |> List.hd in
+  Alcotest.(check string)
+    "Returned project is Phenotyping project" proj_pheno_short
+    (proj_row |> member "project_short_id" |> to_string);
+  Alcotest.(check string)
+    "by_project exposes project metadata" "Phenotyping"
+    (proj_row |> member "metadata" |> member "Application" |> to_string);
+
+  (* 2. Comma-separated multi-value filter matches both *)
+  let* both_res =
+    Test_utils.assert_json_get ~handler
+      ~path:
+        (Printf.sprintf
+           "/api/v1/analytics/strains-summary?project_id=%s,%s&metadata_key=Application&metadata_value=Phenotyping,NGS%%20Library%%20Prep"
+           proj_pheno_short proj_ngs_short)
+      ~expected_status:200 "GET summary with multi-value metadata filter"
+  in
+  let* both_body = Dream.body both_res in
+  let both_t = Yojson.Safe.from_string both_body |> member "totals" in
+  Alcotest.(check int)
+    "Multi-value metadata filter returns both projects" 2
+    (both_t |> member "projects_count" |> to_int);
+  Alcotest.(check int)
+    "Multi-value metadata filter returns 2 unique strains" 2
+    (both_t |> member "unique_strains" |> to_int);
+  Lwt.return ()
+
+let test_metadata_unset_validation_csv_and_rbac _switch () =
+  let open Lwt.Syntax in
+  let open Yojson.Safe.Util in
+  let tag = unique_tag "AnlMeta2" in
+  let* _ =
+    Test_utils.assert_json_put ~handler
+      ~path:"/api/v1/settings/project_metadata_template"
+      ~body:
+        {|{"value": [{"key": "Application", "field_type": ["Enum", ["Phenotyping", "NGS Library Prep"]]}]}|}
+      ~expected_status:204 "Configure Application template"
+  in
+  let* proj_a_res =
+    Test_utils.assert_json_post ~handler ~path:"/api/v1/projects"
+      ~body:
+        (Printf.sprintf
+           {|{"name": "%s Pheno", "status": "Active", "metadata": {"Application": "Phenotyping"}}|}
+           tag)
+      ~expected_status:201 "Create Project A with Application=Phenotyping"
+  in
+  let* proj_a_body = Dream.body proj_a_res in
+  let proj_a_json = Yojson.Safe.from_string proj_a_body in
+  let proj_a_id = proj_a_json |> member "id" |> to_int in
+  let proj_a_short = proj_a_json |> member "short_id" |> to_string in
+
+  let* proj_b_id, proj_b_short = create_project (tag ^ " Unset Meta") in
+
+  let* st_a =
+    create_strain ~genus:"Rhodotorula" ~species:"mucilaginosa"
+      ~strain_name:(tag ^ "_RM") ~domain:"Fungi" ~taxonomic_group:"Yeast" ()
+  in
+  let* st_b =
+    create_strain ~genus:"Bradyrhizobium" ~species:"canariense"
+      ~strain_name:(tag ^ "_BC") ~domain:"Bacteria" ()
+  in
+  let* _ =
+    create_sample ~project_id:proj_a_id ~category:"Source" ~strain_id:st_a ()
+  in
+  let* _ =
+    create_sample ~project_id:proj_b_id ~category:"Source" ~strain_id:st_b ()
+  in
+
+  (* 1. __unset__ returns only Project B *)
+  let* unset_res =
+    Test_utils.assert_json_get ~handler
+      ~path:
+        (Printf.sprintf
+           "/api/v1/analytics/strains-summary?project_id=%s,%s&metadata_key=Application&metadata_value=__unset__"
+           proj_a_short proj_b_short)
+      ~expected_status:200 "GET summary with metadata_value=__unset__"
+  in
+  let* unset_body = Dream.body unset_res in
+  let unset_json = Yojson.Safe.from_string unset_body in
+  Alcotest.(check int)
+    "__unset__ matches only 1 project" 1
+    (unset_json |> member "totals" |> member "projects_count" |> to_int);
+  Alcotest.(check string)
+    "__unset__ matches Project B" proj_b_short
+    (unset_json |> member "by_project" |> to_list |> List.hd
+   |> member "project_short_id" |> to_string);
+
+  (* 2. Partial metadata query params return 400 *)
+  let* _ =
+    Test_utils.assert_json_get ~handler
+      ~path:"/api/v1/analytics/strains-summary?metadata_value=Phenotyping"
+      ~expected_status:400 "metadata_value without metadata_key returns 400"
+  in
+  let* _ =
+    Test_utils.assert_json_get ~handler
+      ~path:"/api/v1/analytics/strains-summary?metadata_key=Application"
+      ~expected_status:400 "metadata_key without metadata_value returns 400"
+  in
+
+  (* 3. CSV export respects metadata filter *)
+  let* csv_res =
+    Test_utils.assert_json_get ~handler
+      ~path:
+        (Printf.sprintf
+           "/api/v1/analytics/strains-summary?project_id=%s,%s&metadata_key=Application&metadata_value=Phenotyping&format=csv"
+           proj_a_short proj_b_short)
+      ~expected_status:200 "CSV export with metadata filter"
+  in
+  let* csv_body = Dream.body csv_res in
+  Alcotest.(check bool)
+    "CSV includes Phenotyping species" true
+    (Re.execp (Re.compile (Re.str "Rhodotorula mucilaginosa")) csv_body);
+  Alcotest.(check bool)
+    "CSV excludes unset-project species" false
+    (Re.execp (Re.compile (Re.str "Bradyrhizobium canariense")) csv_body);
+
+  (* 4. RBAC: user assigned ONLY to Project B sees 0 Phenotyping projects *)
+  let* user_b_email, user_b_app =
+    Test_utils.create_scoped_user ~prefix:"anl_meta_b" ~role_str:"project_user"
+  in
+  let* _ =
+    Test_utils.assert_json_post ~handler
+      ~path:(Printf.sprintf "/api/v1/projects/%s/users" proj_b_short)
+      ~body:(Printf.sprintf {|{"email": %S}|} user_b_email)
+      ~expected_status:204 "Assign user B to Project B"
+  in
+  let* rbac_res =
+    Test_utils.assert_json_get ~handler:user_b_app
+      ~path:
+        "/api/v1/analytics/strains-summary?metadata_key=Application&metadata_value=Phenotyping"
+      ~expected_status:200 "Scoped user queries Phenotyping projects"
+  in
+  let* rbac_body = Dream.body rbac_res in
+  Alcotest.(check int)
+    "Scoped user sees 0 unassigned Phenotyping projects" 0
+    (Yojson.Safe.from_string rbac_body
+    |> member "totals" |> member "projects_count" |> to_int);
+  Lwt.return ()
+
 let suite =
   [
     ( "Analytics API",
@@ -833,5 +1056,11 @@ let suite =
           test_rbac_project_scoping_and_query_validation;
         Alcotest_lwt.test_case "CSV export format (?format=csv)" `Quick
           test_csv_export_format;
+        Alcotest_lwt.test_case
+          "Project metadata filtering (single and multi-value)" `Quick
+          test_metadata_filtering_single_and_multi_value;
+        Alcotest_lwt.test_case
+          "Project metadata __unset__, validation, CSV, and RBAC" `Quick
+          test_metadata_unset_validation_csv_and_rbac;
       ] );
   ]

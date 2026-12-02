@@ -9,6 +9,7 @@ type project_row = {
   short_id : string;
   name : string;
   status : entity_status;
+  metadata : json option;
 }
 
 type sample_strain_row = {
@@ -89,6 +90,7 @@ type project_summary = {
   project_short_id : string;
   project_name : string;
   status : entity_status;
+  metadata : json option; [@yojson.option]
   unique_strains : int;
   shared_strains : int;
   source_strains : int;
@@ -218,10 +220,39 @@ let is_raw_imager_tool tool_name =
   in
   has_sub "imager" || has_sub "raw" || has_sub "canon"
 
+let project_matches_metadata_filter ~key ~values (p : project_row) =
+  let wanted =
+    values
+    |> List.filter_map (fun v ->
+        Option.map String.lowercase_ascii (String_utils.non_empty v))
+  in
+  if wanted = [] then true
+  else
+    let current_val_opt =
+      match p.metadata with
+      | Some (`Assoc fields) -> (
+          match List.assoc_opt key fields with
+          | Some (`String s) -> String_utils.non_empty s
+          | Some (`Int i) -> Some (string_of_int i)
+          | Some (`Float f) -> Some (string_of_float f)
+          | Some (`Bool b) -> Some (string_of_bool b)
+          | _ -> None)
+      | _ -> None
+    in
+    match current_val_opt with
+    | None -> List.mem "__unset__" wanted
+    | Some cur -> List.mem (String.lowercase_ascii cur) wanted
+
 let compute_summary ~projects ~sample_rows ?(plates = [])
     ?(plate_strain_wells = []) ?(canonical_runs = [])
     ?(total_catalog_strains = 0) ?category ?(include_archived = false)
-    ?media_tool () =
+    ?media_tool ?metadata_filter () =
+  let projects =
+    match metadata_filter with
+    | None -> projects
+    | Some (key, values) ->
+        List.filter (project_matches_metadata_filter ~key ~values) projects
+  in
   let project_by_id = Hashtbl.create (List.length projects) in
   List.iter
     (fun (p : project_row) -> Hashtbl.replace project_by_id p.id p)
@@ -673,6 +704,7 @@ let compute_summary ~projects ~sample_rows ?(plates = [])
           project_short_id = p.short_id;
           project_name = p.name;
           status = p.status;
+          metadata = p.metadata;
           unique_strains = Hashtbl.length p_strains;
           shared_strains = shared;
           source_strains = Hashtbl.length (get_set proj_source_strains p.id);

@@ -2,8 +2,8 @@ open Alcotest
 open Exlab_core.Types
 open Exlab_core.Analytics
 
-let make_project id short_id name : project_row =
-  { id; short_id; name; status = Active }
+let make_project ?metadata id short_id name : project_row =
+  { id; short_id; name; status = Active; metadata }
 
 let make_sample ~project_id ~sample_id ~category ?strain_id ?genus ?species
     ?domain ?taxonomic_group ?(sample_status = Active) () : sample_strain_row =
@@ -86,6 +86,39 @@ let test_species_formatting_and_metrics_fallback () =
   check bool "CSV escapes commas in species name" true
     (Re.execp (Re.compile (Re.str {|"Bradyrhizobium novel I, clade A"|})) csv)
 
+let test_metadata_filter_in_core () =
+  let p1 =
+    make_project
+      ~metadata:(`Assoc [ ("Application", `String "Phenotyping") ])
+      1 "PROJ-001" "Pheno"
+  in
+  let p2 =
+    make_project
+      ~metadata:(`Assoc [ ("Application", `String "NGS Library Prep") ])
+      2 "PROJ-002" "NGS"
+  in
+  let p3 = make_project 3 "PROJ-003" "Unset" in
+  let sample_rows =
+    [
+      make_sample ~project_id:1 ~sample_id:1 ~category:Source ~strain_id:10
+        ~genus:"Rhodotorula" ~species:"mucilaginosa" ~domain:"Fungi"
+        ~taxonomic_group:"Yeast" ();
+      make_sample ~project_id:2 ~sample_id:2 ~category:Source ~strain_id:11
+        ~genus:"Bradyrhizobium" ~species:"canariense" ~domain:"Bacteria" ();
+      make_sample ~project_id:3 ~sample_id:3 ~category:Source ~strain_id:12
+        ~genus:"Neurospora" ~species:"crassa" ~domain:"Fungi"
+        ~taxonomic_group:"Filamentous Fungi" ();
+    ]
+  in
+  let res =
+    compute_summary ~projects:[ p1; p2; p3 ] ~sample_rows
+      ~metadata_filter:("Application", [ "phenotyping"; "__unset__" ])
+      ()
+  in
+  check int "Matches Phenotyping + __unset__ (2 projects)" 2
+    res.totals.projects_count;
+  check int "Matches 2 unique strains" 2 res.totals.unique_strains
+
 let suite =
   [
     ( "Analytics Core",
@@ -95,5 +128,7 @@ let suite =
         test_case
           "Species formatting, summary_metrics fallback, and CSV escaping"
           `Quick test_species_formatting_and_metrics_fallback;
+        test_case "Project metadata filtering with __unset__" `Quick
+          test_metadata_filter_in_core;
       ] );
   ]

@@ -8,12 +8,17 @@ open Caqti_type.Std
 
 let project_row_t =
   let encode _ = Error "project_row_t is read-only" in
-  let decode (id, short_id, name, status_str) =
+  let decode (id, short_id, name, status_str, metadata_str) =
     match entity_status_of_string status_str with
-    | Ok status -> Ok Exlab_core.Analytics.{ id; short_id; name; status }
+    | Ok status -> (
+        try
+          let metadata = Option.map Yojson.Safe.from_string metadata_str in
+          Ok Exlab_core.Analytics.{ id; short_id; name; status; metadata }
+        with _ -> Error "Failed to parse project metadata JSON")
     | Error e -> Error e
   in
-  Caqti_type.custom ~encode ~decode (t4 int string string string)
+  Caqti_type.custom ~encode ~decode
+    (t5 int string string string (option string))
 
 let sample_strain_row_t =
   let encode _ = Error "sample_strain_row_t is read-only" in
@@ -95,13 +100,14 @@ let canonical_run_row_t =
 
 let list_all_projects_query =
   (unit ->* project_row_t)
-    "SELECT id, short_id, name, status FROM projects ORDER BY id ASC"
+    "SELECT id, short_id, name, status, metadata::text FROM projects ORDER BY \
+     id ASC"
 
 let list_user_projects_query =
   (int ->* project_row_t)
-    "SELECT p.id, p.short_id, p.name, p.status FROM projects p INNER JOIN \
-     project_users pu ON pu.project_id = p.id WHERE pu.user_id = ? ORDER BY \
-     p.id ASC"
+    "SELECT p.id, p.short_id, p.name, p.status, p.metadata::text FROM projects \
+     p INNER JOIN project_users pu ON pu.project_id = p.id WHERE pu.user_id = \
+     ? ORDER BY p.id ASC"
 
 let sample_strain_rows_query =
   (string ->* sample_strain_row_t)
@@ -136,7 +142,7 @@ let count_catalog_strains_query =
   (unit ->! int) "SELECT COUNT(*)::int FROM strains"
 
 let get_strains_summary ?user_id ?project_ids ?category
-    ?(include_archived = false) ?media_tool () =
+    ?(include_archived = false) ?media_tool ?metadata_filter () =
   Db.request (fun (module Conn : Caqti_lwt.CONNECTION) ->
       let* all_projects =
         match user_id with
@@ -152,7 +158,14 @@ let get_strains_summary ?user_id ?project_ids ?category
               | None -> true
               | Some ids -> List.mem p.id ids
             in
-            status_ok && id_ok)
+            let meta_ok =
+              match metadata_filter with
+              | None -> true
+              | Some (key, values) ->
+                  Exlab_core.Analytics.project_matches_metadata_filter ~key
+                    ~values p
+            in
+            status_ok && id_ok && meta_ok)
       in
       let selected_ids =
         List.map
