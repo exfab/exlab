@@ -2951,6 +2951,55 @@ paths:
         '200':
           description: Matching stored containers
 
+  /admin/metadata-keys/usage:
+    get:
+      tags:
+        - Settings
+      summary: List project or community metadata keys currently stored in records (Admin only)
+      parameters:
+        - in: query
+          name: scope
+          schema:
+            type: string
+            enum: [project, community]
+            default: project
+      responses:
+        '200':
+          description: Stored metadata keys and record counts
+        '400':
+          description: Invalid scope
+        '403':
+          description: Admin role required
+
+  /admin/metadata-keys/drop:
+    post:
+      tags:
+        - Settings
+      summary: Permanently remove a metadata key from all existing projects or communities and its template (Admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope, key, confirm_key]
+              properties:
+                scope:
+                  type: string
+                  enum: [project, community]
+                key:
+                  type: string
+                confirm_key:
+                  type: string
+                  description: Must exactly match key as a server-side confirmation guard.
+      responses:
+        '200':
+          description: Key dropped atomically from matching records and template
+        '400':
+          description: Invalid scope, blank key, or mismatched confirm_key
+        '403':
+          description: Admin role required
+
   /analytics/strains-summary:
     get:
       tags:

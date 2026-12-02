@@ -313,6 +313,8 @@ async function loadAdminPage(mainElement) {
 
   async function wireMetadataTemplateSetting({
     settingKey,
+    scope,
+    entityPlural,
     listEl,
     keyInput,
     typeSelect,
@@ -323,7 +325,9 @@ async function loadAdminPage(mainElement) {
     successMessage
   }) {
     let templateKeys = [];
+    let usageByKey = new Map();
     let editingIndex = null;
+    let droppingKey = null;
     const dirty = attachDirtyIndicator(saveBtn);
 
     typeSelect.addEventListener('change', (e) => {
@@ -335,70 +339,146 @@ async function loadAdminPage(mainElement) {
       }
     });
 
-    try {
-      const res = await ApiUtils.request(`/api/v1/settings/${settingKey}`);
-      if (Array.isArray(res)) {
-        templateKeys = res;
+    async function loadTemplateAndUsage() {
+      const [tmplRes, usageRes] = await Promise.all([
+        ApiUtils.request(`/api/v1/settings/${settingKey}`).catch(() => []),
+        ApiUtils.request(`/api/v1/admin/metadata-keys/usage?scope=${encodeURIComponent(scope)}`).catch(() => ({ keys: [] }))
+      ]);
+      if (Array.isArray(tmplRes)) {
+        templateKeys = tmplRes;
       }
-    } catch (e) {
-      console.warn(`Failed to load ${settingKey}, starting fresh.`, e);
+      usageByKey = new Map();
+      ((usageRes && usageRes.keys) || []).forEach(entry => {
+        usageByKey.set(entry.key, entry.affected_count);
+      });
+    }
+
+    await loadTemplateAndUsage();
+
+    function renderDropConfirmPanel(keyName) {
+      const count = usageByKey.get(keyName) || 0;
+      const inTemplate = templateKeys.some(d => d.key === keyName);
+      const targetText = `${count} ${entityPlural}${inTemplate ? ' and from this template' : ''}`;
+      return `
+        <div class="meta-drop-card" data-drop-key="${UIUtils.escapeHTML(keyName)}" style="background: rgba(220, 53, 69, 0.08); padding: 12px; margin-bottom: 8px; border-radius: 4px; border: 1px solid rgba(220, 53, 69, 0.55); max-width: 460px;">
+          <div style="font-weight: 700; color: #ff6b6b; margin-bottom: 6px;">
+            Permanently drop metadata key "${UIUtils.escapeHTML(keyName)}"?
+          </div>
+          <p style="margin: 0 0 10px 0; font-size: 0.85em; color: var(--text-secondary);">
+            This will permanently delete <code>${UIUtils.escapeHTML(keyName)}</code> from <strong>${UIUtils.escapeHTML(targetText)}</strong>. This cannot be undone.
+          </p>
+          <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 0.85em; margin-bottom: 8px; cursor: pointer;">
+            <input type="checkbox" class="meta-drop-ack" style="margin-top: 2px;">
+            <span>I understand this permanently removes <code>${UIUtils.escapeHTML(keyName)}</code> from ${count} existing ${entityPlural}.</span>
+          </label>
+          <div class="form-group" style="margin-bottom: 10px;">
+            <label style="font-size: 0.8em; color: var(--text-secondary); display: block; margin-bottom: 3px;">
+              Type <code>${UIUtils.escapeHTML(keyName)}</code> to confirm
+            </label>
+            <input type="text" class="meta-drop-confirm-input" placeholder="${UIUtils.escapeHTML(keyName)}" autocomplete="off" style="width: 100%; box-sizing: border-box;">
+          </div>
+          <div style="display: flex; gap: 8px; justify-content: flex-end;">
+            <button type="button" class="secondary-button artifact-btn-sm meta-drop-cancel">Cancel</button>
+            <button type="button" class="button artifact-btn-sm meta-drop-submit" disabled style="background-color: #dc3545; border-color: #dc3545; color: white; opacity: 0.5;">Permanently Drop Key</button>
+          </div>
+        </div>
+      `;
     }
 
     function render() {
-      if (templateKeys.length === 0) {
-        listEl.innerHTML = `<span style="color: var(--text-secondary); font-style: italic;">No template keys defined.</span>`;
-        return;
-      }
-
-      listEl.innerHTML = templateKeys.map((def, index) => {
-        const info = getFieldKindAndOptions(def.field_type);
-        if (editingIndex === index) {
-          return `
-            <div class="meta-edit-card" data-edit-idx="${index}" style="background: var(--bg-dark-1); padding: 12px; margin-bottom: 8px; border-radius: 4px; border: 1px solid var(--color-accent, #58a6ff); max-width: 460px;">
-              <div class="form-group" style="margin-bottom: 8px;">
-                <label style="font-size: 0.8em; color: var(--text-secondary); display: block; margin-bottom: 3px;">Field Name</label>
-                <input type="text" class="meta-edit-key" value="${UIUtils.escapeHTML(def.key)}" style="width: 100%; box-sizing: border-box;">
-              </div>
-              <div class="form-group" style="margin-bottom: 8px;">
-                <label style="font-size: 0.8em; color: var(--text-secondary); display: block; margin-bottom: 3px;">Input Type</label>
-                <select class="meta-edit-type" style="width: 100%;">
-                  <option value="String" ${info.kind === 'String' ? 'selected' : ''}>Text Input</option>
-                  <option value="Enum" ${info.kind === 'Enum' ? 'selected' : ''}>Dropdown Menu</option>
-                </select>
-              </div>
-              <div class="form-group meta-edit-opts-wrap" style="margin-bottom: 10px; display: ${info.kind === 'Enum' ? 'block' : 'none'};">
-                <label style="font-size: 0.8em; color: var(--text-secondary); display: block; margin-bottom: 3px;">Dropdown Options (Comma Separated)</label>
-                <input type="text" class="meta-edit-options" value="${UIUtils.escapeHTML(info.options.join(', '))}" placeholder="e.g. Option A, Option B" style="width: 100%; box-sizing: border-box;">
-              </div>
-              <div style="display: flex; gap: 8px; justify-content: flex-end;">
-                <button type="button" class="secondary-button artifact-btn-sm meta-edit-cancel">Cancel</button>
-                <button type="button" class="button artifact-btn-sm meta-edit-apply">Update Field</button>
-              </div>
-            </div>
-          `;
+      const templateKeySet = new Set(templateKeys.map(d => d.key));
+      const retiredEntries = [];
+      usageByKey.forEach((cnt, k) => {
+        if (cnt > 0 && !templateKeySet.has(k)) {
+          retiredEntries.push({ key: k, count: cnt });
         }
+      });
 
-        const typeLabel = info.kind === 'Enum'
-          ? `Dropdown · ${info.options.map(o => UIUtils.escapeHTML(o)).join(', ')}`
-          : 'Text';
+      const templateHtml = templateKeys.length === 0
+        ? `<span style="color: var(--text-secondary); font-style: italic;">No template keys defined.</span>`
+        : templateKeys.map((def, index) => {
+            const info = getFieldKindAndOptions(def.field_type);
+            if (editingIndex === index) {
+              return `
+                <div class="meta-edit-card" data-edit-idx="${index}" style="background: var(--bg-dark-1); padding: 12px; margin-bottom: 8px; border-radius: 4px; border: 1px solid var(--color-accent, #58a6ff); max-width: 460px;">
+                  <div class="form-group" style="margin-bottom: 8px;">
+                    <label style="font-size: 0.8em; color: var(--text-secondary); display: block; margin-bottom: 3px;">Field Name</label>
+                    <input type="text" class="meta-edit-key" value="${UIUtils.escapeHTML(def.key)}" style="width: 100%; box-sizing: border-box;">
+                  </div>
+                  <div class="form-group" style="margin-bottom: 8px;">
+                    <label style="font-size: 0.8em; color: var(--text-secondary); display: block; margin-bottom: 3px;">Input Type</label>
+                    <select class="meta-edit-type" style="width: 100%;">
+                      <option value="String" ${info.kind === 'String' ? 'selected' : ''}>Text Input</option>
+                      <option value="Enum" ${info.kind === 'Enum' ? 'selected' : ''}>Dropdown Menu</option>
+                    </select>
+                  </div>
+                  <div class="form-group meta-edit-opts-wrap" style="margin-bottom: 10px; display: ${info.kind === 'Enum' ? 'block' : 'none'};">
+                    <label style="font-size: 0.8em; color: var(--text-secondary); display: block; margin-bottom: 3px;">Dropdown Options (Comma Separated)</label>
+                    <input type="text" class="meta-edit-options" value="${UIUtils.escapeHTML(info.options.join(', '))}" placeholder="e.g. Option A, Option B" style="width: 100%; box-sizing: border-box;">
+                  </div>
+                  <div style="display: flex; gap: 8px; justify-content: flex-end;">
+                    <button type="button" class="secondary-button artifact-btn-sm meta-edit-cancel">Cancel</button>
+                    <button type="button" class="button artifact-btn-sm meta-edit-apply">Update Field</button>
+                  </div>
+                </div>
+              `;
+            }
 
-        return `
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--bg-dark-2); padding: 8px 12px; margin-bottom: 5px; border-radius: 4px; border: 1px solid var(--border-color); max-width: 460px;">
-            <div style="display: flex; flex-direction: column; min-width: 0; flex: 1;">
-              <span style="font-weight: bold;">${UIUtils.escapeHTML(def.key)}</span>
-              <span style="font-size: 0.82em; color: var(--text-secondary); word-break: break-word;">${typeLabel}</span>
-            </div>
-            <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
-              <button type="button" class="artifact-ghost-btn meta-btn-edit" data-idx="${index}">Edit</button>
-              <button type="button" class="meta-btn-remove" data-idx="${index}" style="background: none; border: none; color: #ff4444; cursor: pointer; font-weight: bold;" aria-label="Remove field">✕</button>
-            </div>
+            const count = usageByKey.get(def.key) || 0;
+            const usageSuffix = count > 0 ? ` · ${count} ${entityPlural}` : '';
+            const typeLabel = (info.kind === 'Enum'
+              ? `Dropdown · ${info.options.map(o => UIUtils.escapeHTML(o)).join(', ')}`
+              : 'Text') + UIUtils.escapeHTML(usageSuffix);
+
+            return `
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--bg-dark-2); padding: 8px 12px; margin-bottom: 5px; border-radius: 4px; border: 1px solid var(--border-color); max-width: 460px;">
+                <div style="display: flex; flex-direction: column; min-width: 0; flex: 1;">
+                  <span style="font-weight: bold;">${UIUtils.escapeHTML(def.key)}</span>
+                  <span style="font-size: 0.82em; color: var(--text-secondary); word-break: break-word;">${typeLabel}</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                  <button type="button" class="artifact-ghost-btn meta-btn-edit" data-idx="${index}">Edit</button>
+                  ${count > 0 ? `<button type="button" class="artifact-ghost-btn artifact-ghost-btn-danger meta-btn-drop" data-key="${UIUtils.escapeHTML(def.key)}" title="Permanently remove this key from all ${entityPlural}">Bulk Drop</button>` : ''}
+                  <button type="button" class="meta-btn-remove" data-idx="${index}" title="Remove from template only (keeps existing data)" style="background: none; border: none; color: #ff4444; cursor: pointer; font-weight: bold;" aria-label="Remove from template">✕</button>
+                </div>
+              </div>
+              ${droppingKey === def.key ? renderDropConfirmPanel(def.key) : ''}
+            `;
+          }).join('');
+
+      const retiredHtml = retiredEntries.length === 0 ? '' : `
+        <div style="margin-top: 0.85rem; max-width: 460px;">
+          <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-secondary); margin-bottom: 0.4rem;">
+            Retired Keys Still Stored on ${UIUtils.escapeHTML(entityPlural.charAt(0).toUpperCase() + entityPlural.slice(1))}
           </div>
-        `;
-      }).join('');
+          ${retiredEntries.map(r => `
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--bg-dark-1); padding: 7px 12px; margin-bottom: 5px; border-radius: 4px; border: 1px dashed var(--border-color);">
+              <div style="display: flex; flex-direction: column; min-width: 0; flex: 1;">
+                <span style="font-weight: 600;">${UIUtils.escapeHTML(r.key)}</span>
+                <span style="font-size: 0.8em; color: var(--text-secondary);">Not in template · stored on ${r.count} ${entityPlural}</span>
+              </div>
+              <button type="button" class="artifact-ghost-btn artifact-ghost-btn-danger meta-btn-drop" data-key="${UIUtils.escapeHTML(r.key)}">Bulk Drop</button>
+            </div>
+            ${droppingKey === r.key ? renderDropConfirmPanel(r.key) : ''}
+          `).join('')}
+        </div>
+      `;
+
+      listEl.innerHTML = templateHtml + retiredHtml;
 
       listEl.querySelectorAll('.meta-btn-edit').forEach(btn => {
         btn.addEventListener('click', () => {
+          droppingKey = null;
           editingIndex = parseInt(btn.dataset.idx, 10);
+          render();
+        });
+      });
+
+      listEl.querySelectorAll('.meta-btn-drop').forEach(btn => {
+        btn.addEventListener('click', () => {
+          editingIndex = null;
+          const k = btn.dataset.key;
+          droppingKey = droppingKey === k ? null : k;
           render();
         });
       });
@@ -413,6 +493,53 @@ async function loadAdminPage(mainElement) {
           render();
         });
       });
+
+      const dropCard = listEl.querySelector('.meta-drop-card');
+      if (dropCard) {
+        const keyToDrop = dropCard.dataset.dropKey;
+        const ackCb = dropCard.querySelector('.meta-drop-ack');
+        const confirmInput = dropCard.querySelector('.meta-drop-confirm-input');
+        const submitBtn = dropCard.querySelector('.meta-drop-submit');
+
+        const syncDropBtn = () => {
+          const ready = ackCb.checked && confirmInput.value.trim() === keyToDrop;
+          submitBtn.disabled = !ready;
+          submitBtn.style.opacity = ready ? '1' : '0.5';
+        };
+        ackCb.addEventListener('change', syncDropBtn);
+        confirmInput.addEventListener('input', syncDropBtn);
+
+        dropCard.querySelector('.meta-drop-cancel').addEventListener('click', () => {
+          droppingKey = null;
+          render();
+        });
+
+        submitBtn.addEventListener('click', async () => {
+          if (!ackCb.checked || confirmInput.value.trim() !== keyToDrop) return;
+          try {
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Dropping...';
+            const res = await ApiUtils.request('/api/v1/admin/metadata-keys/drop', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                scope,
+                key: keyToDrop,
+                confirm_key: confirmInput.value.trim()
+              })
+            });
+            droppingKey = null;
+            await loadTemplateAndUsage();
+            dirty.markClean();
+            render();
+            UIUtils.showToast(`Removed "${keyToDrop}" from ${res.updated_count} ${entityPlural}.`, 'success');
+          } catch (err) {
+            UIUtils.handleError(err, 'Failed to drop metadata key.');
+            syncDropBtn();
+            submitBtn.textContent = 'Permanently Drop Key';
+          }
+        });
+      }
 
       const editCard = listEl.querySelector('.meta-edit-card');
       if (editCard) {
@@ -495,6 +622,7 @@ async function loadAdminPage(mainElement) {
           body: JSON.stringify({ value: templateKeys })
         });
         dirty.markClean();
+        render();
         UIUtils.showToast(successMessage, 'success');
       } catch (e) {
         UIUtils.handleError(e, 'Failed to save template.');
@@ -509,6 +637,8 @@ async function loadAdminPage(mainElement) {
 
   await wireMetadataTemplateSetting({
     settingKey: 'project_metadata_template',
+    scope: 'project',
+    entityPlural: 'project(s)',
     listEl: document.getElementById('metadata-template-list'),
     keyInput: document.getElementById('new-template-key'),
     typeSelect: document.getElementById('new-template-type'),
@@ -521,6 +651,8 @@ async function loadAdminPage(mainElement) {
 
   await wireMetadataTemplateSetting({
     settingKey: 'community_metadata_template',
+    scope: 'community',
+    entityPlural: 'communit(ies)',
     listEl: document.getElementById('community-metadata-template-list'),
     keyInput: document.getElementById('community-new-template-key'),
     typeSelect: document.getElementById('community-new-template-type'),

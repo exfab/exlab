@@ -1465,13 +1465,14 @@ async function loadProjectDetailsPage(mainElement, projectId) {
       ? state.project.metadata
       : {};
     if (metaContainer) {
+        const templateKeySet = new Set((state.metadataTemplate || []).map(d => d.key));
         metaContainer.querySelectorAll('div').forEach(row => {
             const keyInput = row.querySelector('.meta-key');
             const valInput = row.querySelector('.meta-value');
             if (keyInput && valInput) {
                 const key = keyInput.value.trim();
                 const val = valInput.value.trim();
-                if (key && (val !== '' || Object.prototype.hasOwnProperty.call(currentMeta, key))) {
+                if (key && (val !== '' || (templateKeySet.has(key) && Object.prototype.hasOwnProperty.call(currentMeta, key)))) {
                     metadata[key] = val;
                 }
             }
