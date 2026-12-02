@@ -14,4 +14,4 @@ let () =
    @ Test_user.suite @ Test_setting.suite @ Test_plate_planner.suite
    @ Test_string_utils.suite @ Test_well_shuffled.suite
    @ Test_object_storage.suite @ Test_analysis_run.suite
-   @ Test_storage_location.suite)
+   @ Test_storage_location.suite @ Test_analytics.suite)

@@ -17,7 +17,8 @@
   well_shuffled
   object_storage
   analysis_run
-  storage_location)
+  storage_location
+  analytics)
  (libraries
   uuidm
   yojson
