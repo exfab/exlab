@@ -26,6 +26,7 @@
   analysis_run
   storage_unit
   storage_location
+  analytics
   seed)
  (libraries
   exlab.core
