@@ -8,6 +8,7 @@ type project_row = {
   short_id : string;
   name : string;
   status : entity_status;
+  metadata : json option;
 }
 
 type sample_strain_row = {
@@ -88,6 +89,7 @@ type project_summary = {
   project_short_id : string;
   project_name : string;
   status : entity_status;
+  metadata : json option; [@yojson.option]
   unique_strains : int;
   shared_strains : int;
   source_strains : int;
@@ -139,6 +141,12 @@ type strains_summary = {
 }
 [@@deriving yojson, show, eq]
 
+val project_matches_metadata_filter :
+  key:string -> values:string list -> project_row -> bool
+(** Returns [true] when [project]'s [metadata] matches any of [values]
+    (case-insensitively) for [key], or matches unset/blank when ["__unset__"] is
+    among [values]. *)
+
 val compute_summary :
   projects:project_row list ->
   sample_rows:sample_strain_row list ->
@@ -149,6 +157,7 @@ val compute_summary :
   ?category:sample_category ->
   ?include_archived:bool ->
   ?media_tool:string ->
+  ?metadata_filter:string * string list ->
   unit ->
   strains_summary
 (** Aggregates deduplicated strain, species, project, plate, and canonical media
