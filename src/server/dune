@@ -24,7 +24,8 @@
   lookup_routes
   http_client
   analysis_run_routes
-  storage_location_routes)
+  storage_location_routes
+  analytics_routes)
  (libraries
   exlab.core
   exlab.storage

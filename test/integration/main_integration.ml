@@ -20,7 +20,7 @@ let suites =
   @ Test_api_setting.suite @ Test_api_transfer_map.suite
   @ Test_api_community.suite @ Test_api_lookup.suite
   @ Test_api_analysis_runs.suite @ Test_api_storage.suite
-  @ Test_db_cleanup.suite
+  @ Test_api_analytics.suite @ Test_db_cleanup.suite
 (* @ Test_api_bulk_sample.suite *)
 
 let () =

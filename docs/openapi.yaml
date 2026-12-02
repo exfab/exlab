@@ -36,6 +36,8 @@ tags:
     description: Vendor-neutral versioned computational analysis runs, signed artifact downloads (HTTPS, GCS, S3/MinIO), and plate media
   - name: Physical Storage
     description: Hierarchical barcoded storage units (Lab, Freezer, Shelf, Rack, Box), arrayed container placements, and 1-step cryovial storage
+  - name: Analytics
+    description: Cross-project strain, species, plate, and canonical analysis run media analytics
 paths:
   /projects:
     get:
@@ -2949,6 +2951,63 @@ paths:
         '200':
           description: Matching stored containers
 
+  /analytics/strains-summary:
+    get:
+      tags:
+        - Analytics
+      summary: Strain, species, plate, and canonical imaging analytics summary
+      description: |
+        Returns deduplicated strain, species, organism-group (growth habit), ExFAB domain,
+        per-project, plate, and canonical analysis run media rollups scoped to the
+        authenticated user's accessible projects.
+      parameters:
+        - in: query
+          name: project_id
+          schema:
+            type: string
+          description: Optional comma-separated list of project IDs, UUIDs, or short_ids (e.g. UCR-005,UCR-012).
+        - in: query
+          name: category
+          schema:
+            type: string
+            enum: [all, Source, Experimental]
+            default: all
+          description: Filter sample-strain linkages by Source (organisms worked on), Experimental (colonies plated), or all.
+        - in: query
+          name: include_archived
+          schema:
+            type: boolean
+            default: false
+          description: Include archived projects, samples, and plates.
+        - in: query
+          name: media_tool
+          schema:
+            type: string
+          description: Optional canonical analysis run tool_name override for registered image and colonies_imaged rollups (defaults to preferring raw imager runs).
+        - in: query
+          name: format
+          schema:
+            type: string
+            enum: [json, csv]
+            default: json
+          description: Return JSON (default) or an RFC 4180 CSV species breakdown.
+      responses:
+        '200':
+          description: Deduplicated strain and phenotyping analytics summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsStrainsSummary'
+            text/csv:
+              schema:
+                type: string
+        '400':
+          description: Invalid query parameter
+        '403':
+          description: Requested project_id is outside the user's project access scope
+        '404':
+          description: Requested project_id was not found
+
 components:
   schemas:
     Project:
@@ -4306,3 +4365,118 @@ components:
           example: B4
         notes:
           type: string
+
+    AnalyticsSpeciesEntry:
+      type: object
+      properties:
+        species:
+          type: string
+        domain:
+          type: string
+        organism_group:
+          type: string
+        unique_strains:
+          type: integer
+        source_samples:
+          type: integer
+        experimental_samples:
+          type: integer
+        colonies_imaged:
+          type: integer
+          nullable: true
+        projects:
+          type: array
+          items:
+            type: string
+
+    AnalyticsGroupSummary:
+      type: object
+      properties:
+        name:
+          type: string
+        unique_strains:
+          type: integer
+        source_strains:
+          type: integer
+        experimental_strains:
+          type: integer
+        distinct_species:
+          type: integer
+        source_samples:
+          type: integer
+        experimental_samples:
+          type: integer
+        registered_images:
+          type: integer
+          nullable: true
+        colonies_imaged:
+          type: integer
+          nullable: true
+        projects:
+          type: array
+          items:
+            type: string
+        species_breakdown:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalyticsSpeciesEntry'
+
+    AnalyticsStrainsSummary:
+      type: object
+      properties:
+        totals:
+          type: object
+          properties:
+            unique_strains:
+              type: integer
+            source_strains:
+              type: integer
+            experimental_strains:
+              type: integer
+            distinct_species:
+              type: integer
+            projects_count:
+              type: integer
+            source_samples:
+              type: integer
+            experimental_samples:
+              type: integer
+            plates_count:
+              type: integer
+            occupied_wells_count:
+              type: integer
+            registered_images:
+              type: integer
+              nullable: true
+            colonies_imaged:
+              type: integer
+              nullable: true
+            shared_strains_across_projects:
+              type: integer
+        by_organism_group:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalyticsGroupSummary'
+        by_domain:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalyticsGroupSummary'
+        by_project:
+          type: array
+          items:
+            type: object
+        coverage:
+          type: object
+          properties:
+            total_catalog_strains:
+              type: integer
+            linked_strains:
+              type: integer
+            unlinked_catalog_strains:
+              type: integer
+            strains_missing_domain:
+              type: integer
+            strains_missing_species:
+              type: integer
+            samples_without_strain:
+              type: integer

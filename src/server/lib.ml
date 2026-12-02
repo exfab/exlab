@@ -63,6 +63,7 @@ let start () =
           @ User_routes.routes @ Auth_routes.protected_routes
           @ Setting_routes.routes @ Lookup_routes.routes
           @ Analysis_run_routes.routes @ Storage_location_routes.routes
+          @ Analytics_routes.routes
            @ [
                Dream.get "/openapi.yaml" (fun request ->
                    Dream.from_filesystem "docs" "openapi.yaml" request);
