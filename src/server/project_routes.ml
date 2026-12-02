@@ -180,22 +180,10 @@ let update_project_handler request =
         let* template =
           Api_utils.load_metadata_template "project_metadata_template"
         in
-
-        let existing_legacy_defs =
-          match project.metadata with
-          | Some (`Assoc kvs) ->
-              List.filter_map
-                (fun (k, _) ->
-                  if
-                    List.exists
-                      (fun (d : Core.Types.metadata_field_def) -> d.key = k)
-                      template
-                  then None
-                  else Some Core.Types.{ key = k; field_type = String })
-                kvs
-          | _ -> []
+        let effective_template =
+          Core.Project.template_with_legacy_metadata
+            ~existing_metadata:project.metadata template
         in
-        let effective_template = template @ existing_legacy_defs in
 
         let* () =
           Lwt.return
