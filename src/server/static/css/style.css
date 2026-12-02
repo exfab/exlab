@@ -2829,3 +2829,161 @@ table.dataTable tr.dt-hasChild td.dt-control::before {
   border-color: rgba(137, 87, 229, 0.7);
   background: rgba(137, 87, 229, 0.1);
 }
+
+/* --- Strain & Phenotyping Analytics (/analytics) --- */
+.analytics-filter-bar {
+  padding: 0.9rem 1.1rem;
+}
+
+.analytics-filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: flex-end;
+}
+
+.analytics-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 170px;
+}
+
+.analytics-filter-field label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.analytics-filter-field select {
+  padding: 6px 10px;
+  font-size: 0.88rem;
+}
+
+.analytics-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.88rem;
+  cursor: pointer;
+  padding-bottom: 6px;
+}
+
+.analytics-projects-drawer {
+  margin-top: 0.85rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border-color);
+}
+
+.analytics-projects-list {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-dark-1);
+  padding: 4px 8px;
+}
+
+.analytics-proj-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 4px;
+  border-bottom: 1px solid var(--border-color);
+  cursor: pointer;
+  font-size: 0.88rem;
+}
+
+.analytics-proj-option:last-child {
+  border-bottom: none;
+}
+
+.analytics-proj-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.analytics-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .analytics-overview-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.analytics-group-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.analytics-group-card {
+  padding: 0.65rem 0.85rem;
+  border-radius: 6px;
+  background: var(--bg-dark-2);
+  border: 1px solid var(--border-color);
+}
+
+.analytics-species-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.analytics-species-table th,
+.analytics-species-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-color);
+  text-align: left;
+}
+
+.analytics-species-table thead th {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+}
+
+.analytics-species-table tfoot td {
+  border-top: 2px solid var(--border-color);
+  border-bottom: none;
+}
+
+.analytics-species-toolbar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.analytics-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.analytics-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.analytics-legend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+}

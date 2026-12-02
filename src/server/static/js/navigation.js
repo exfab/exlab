@@ -39,6 +39,9 @@ function generateBackArrow(defaultUrl) {
   } else if (from === 'storage') {
     backUrl = '/storage';
     backText = 'Back to Storage';
+  } else if (from === 'analytics') {
+    backUrl = '/analytics';
+    backText = 'Back to Analytics';
   } else if (from === 'home') {
     backUrl = '/home';
     backText = 'Back to Home';
