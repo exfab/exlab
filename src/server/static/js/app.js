@@ -246,6 +246,8 @@ async function handleRouting() {
   const body = document.body;
   let currentUser = null;
 
+  const footerAnalyticsWrap = document.getElementById("footer-analytics-wrap");
+
   try {
     const response = await fetch('/api/v1/me');
     if (!response.ok && path !== '/login') {
@@ -255,6 +257,7 @@ async function handleRouting() {
       document.getElementById("profile-menu-item").style.display = "none";
       document.getElementById("admin-menu-item").style.display = "none";
       document.getElementById("users-menu-item").style.display = "none";
+      if (footerAnalyticsWrap) footerAnalyticsWrap.style.display = "none";
       history.pushState({}, "", "/login");
       loadLoginPage(main);
       return;
@@ -264,6 +267,7 @@ async function handleRouting() {
       document.getElementById("login-menu-item").style.display = "none";
       document.getElementById("logout-menu-item").style.display = "block";
       document.getElementById("profile-menu-item").style.display = "block";
+      if (footerAnalyticsWrap) footerAnalyticsWrap.style.display = "inline";
       if (currentUser.role === 'admin') {
         document.getElementById("admin-menu-item").style.display = "block";
         document.getElementById("users-menu-item").style.display = "block";
@@ -283,6 +287,7 @@ async function handleRouting() {
     document.getElementById("profile-menu-item").style.display = "none";
     document.getElementById("admin-menu-item").style.display = "none";
     document.getElementById("users-menu-item").style.display = "none";
+    if (footerAnalyticsWrap) footerAnalyticsWrap.style.display = "none";
     if (path !== '/login') {
       history.pushState({}, "", "/login");
       loadLoginPage(main);
@@ -369,6 +374,8 @@ async function handleRouting() {
     await loadStorageUnitDetailPage(main, unitId, currentUser);
   } else if (path.startsWith("/storage")) {
     await loadStoragePage(main, currentUser);
+  } else if (path.startsWith("/analytics")) {
+    await loadAnalyticsPage(main, currentUser);
   } else if (path.startsWith("/products/new")) {
     await loadCreateProductPage(main);
 
@@ -425,8 +432,8 @@ window.addEventListener("load", () => {
 
   // Intercept navigation clicks
   document.addEventListener("click", e => {
-    // Check if the click was on a link (<a>) *inside* the <nav>
-    const link = e.target.closest("nav a");
+    // Check if the click was on a link (<a>) inside <nav> or a footer SPA link
+    const link = e.target.closest("nav a, a.footer-spa-link");
     if (link && link.target !== "_blank") {
       e.preventDefault(); // Stop the browser from navigating
       const url = new URL(link.href);
