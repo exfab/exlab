@@ -277,224 +277,259 @@ async function loadAdminPage(mainElement) {
   }
 
   // --- Settings Logic ---
-  let currentTemplateKeys = [];
-  const templateListEl = document.getElementById('metadata-template-list');
-  const newKeyInput = document.getElementById('new-template-key');
-  const addKeyBtn = document.getElementById('add-template-key-btn');
-  const typeSelect = document.getElementById('new-template-type');
-  const optionsInput = document.getElementById('new-template-options');
-  const saveTemplateBtn = document.getElementById('save-template-btn');
+  function attachDirtyIndicator(saveBtn) {
+    const badge = document.createElement('span');
+    badge.style.marginLeft = '10px';
+    badge.style.fontSize = '0.85em';
+    badge.style.color = '#d29922';
+    badge.style.display = 'none';
+    badge.textContent = 'Unsaved changes';
+    saveBtn.insertAdjacentElement('afterend', badge);
+    return {
+      markDirty: () => { badge.style.display = 'inline'; },
+      markClean: () => { badge.style.display = 'none'; }
+    };
+  }
 
-  // Toggle options input based on type selection
-  typeSelect.addEventListener('change', (e) => {
-    const optionsContainer = document.getElementById('options-container');
-    if (e.target.value === 'Enum') {
-      optionsContainer.style.display = 'block';
-    } else {
-      optionsContainer.style.display = 'none';
+  function parseEnumOptions(rawText) {
+    const seen = new Set();
+    const out = [];
+    rawText.split(',').forEach(part => {
+      const clean = part.trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        out.push(clean);
+      }
+    });
+    return out;
+  }
+
+  function getFieldKindAndOptions(fieldType) {
+    if (Array.isArray(fieldType) && fieldType[0] === 'Enum') {
+      return { kind: 'Enum', options: Array.isArray(fieldType[1]) ? fieldType[1] : [] };
+    }
+    return { kind: 'String', options: [] };
+  }
+
+  async function wireMetadataTemplateSetting({
+    settingKey,
+    listEl,
+    keyInput,
+    typeSelect,
+    optionsContainer,
+    optionsInput,
+    addBtn,
+    saveBtn,
+    successMessage
+  }) {
+    let templateKeys = [];
+    let editingIndex = null;
+    const dirty = attachDirtyIndicator(saveBtn);
+
+    typeSelect.addEventListener('change', (e) => {
+      if (e.target.value === 'Enum') {
+        optionsContainer.style.display = 'block';
+      } else {
+        optionsContainer.style.display = 'none';
+        optionsInput.value = '';
+      }
+    });
+
+    try {
+      const res = await ApiUtils.request(`/api/v1/settings/${settingKey}`);
+      if (Array.isArray(res)) {
+        templateKeys = res;
+      }
+    } catch (e) {
+      console.warn(`Failed to load ${settingKey}, starting fresh.`, e);
+    }
+
+    function render() {
+      if (templateKeys.length === 0) {
+        listEl.innerHTML = `<span style="color: var(--text-secondary); font-style: italic;">No template keys defined.</span>`;
+        return;
+      }
+
+      listEl.innerHTML = templateKeys.map((def, index) => {
+        const info = getFieldKindAndOptions(def.field_type);
+        if (editingIndex === index) {
+          return `
+            <div class="meta-edit-card" data-edit-idx="${index}" style="background: var(--bg-dark-1); padding: 12px; margin-bottom: 8px; border-radius: 4px; border: 1px solid var(--color-accent, #58a6ff); max-width: 460px;">
+              <div class="form-group" style="margin-bottom: 8px;">
+                <label style="font-size: 0.8em; color: var(--text-secondary); display: block; margin-bottom: 3px;">Field Name</label>
+                <input type="text" class="meta-edit-key" value="${UIUtils.escapeHTML(def.key)}" style="width: 100%; box-sizing: border-box;">
+              </div>
+              <div class="form-group" style="margin-bottom: 8px;">
+                <label style="font-size: 0.8em; color: var(--text-secondary); display: block; margin-bottom: 3px;">Input Type</label>
+                <select class="meta-edit-type" style="width: 100%;">
+                  <option value="String" ${info.kind === 'String' ? 'selected' : ''}>Text Input</option>
+                  <option value="Enum" ${info.kind === 'Enum' ? 'selected' : ''}>Dropdown Menu</option>
+                </select>
+              </div>
+              <div class="form-group meta-edit-opts-wrap" style="margin-bottom: 10px; display: ${info.kind === 'Enum' ? 'block' : 'none'};">
+                <label style="font-size: 0.8em; color: var(--text-secondary); display: block; margin-bottom: 3px;">Dropdown Options (Comma Separated)</label>
+                <input type="text" class="meta-edit-options" value="${UIUtils.escapeHTML(info.options.join(', '))}" placeholder="e.g. Option A, Option B" style="width: 100%; box-sizing: border-box;">
+              </div>
+              <div style="display: flex; gap: 8px; justify-content: flex-end;">
+                <button type="button" class="secondary-button artifact-btn-sm meta-edit-cancel">Cancel</button>
+                <button type="button" class="button artifact-btn-sm meta-edit-apply">Update Field</button>
+              </div>
+            </div>
+          `;
+        }
+
+        const typeLabel = info.kind === 'Enum'
+          ? `Dropdown · ${info.options.map(o => UIUtils.escapeHTML(o)).join(', ')}`
+          : 'Text';
+
+        return `
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--bg-dark-2); padding: 8px 12px; margin-bottom: 5px; border-radius: 4px; border: 1px solid var(--border-color); max-width: 460px;">
+            <div style="display: flex; flex-direction: column; min-width: 0; flex: 1;">
+              <span style="font-weight: bold;">${UIUtils.escapeHTML(def.key)}</span>
+              <span style="font-size: 0.82em; color: var(--text-secondary); word-break: break-word;">${typeLabel}</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+              <button type="button" class="artifact-ghost-btn meta-btn-edit" data-idx="${index}">Edit</button>
+              <button type="button" class="meta-btn-remove" data-idx="${index}" style="background: none; border: none; color: #ff4444; cursor: pointer; font-weight: bold;" aria-label="Remove field">✕</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('.meta-btn-edit').forEach(btn => {
+        btn.addEventListener('click', () => {
+          editingIndex = parseInt(btn.dataset.idx, 10);
+          render();
+        });
+      });
+
+      listEl.querySelectorAll('.meta-btn-remove').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = parseInt(btn.dataset.idx, 10);
+          templateKeys.splice(idx, 1);
+          if (editingIndex === idx) editingIndex = null;
+          else if (editingIndex !== null && editingIndex > idx) editingIndex--;
+          dirty.markDirty();
+          render();
+        });
+      });
+
+      const editCard = listEl.querySelector('.meta-edit-card');
+      if (editCard) {
+        const idx = parseInt(editCard.dataset.editIdx, 10);
+        const editKeyEl = editCard.querySelector('.meta-edit-key');
+        const editTypeEl = editCard.querySelector('.meta-edit-type');
+        const editOptsWrap = editCard.querySelector('.meta-edit-opts-wrap');
+        const editOptsEl = editCard.querySelector('.meta-edit-options');
+
+        editTypeEl.addEventListener('change', () => {
+          editOptsWrap.style.display = editTypeEl.value === 'Enum' ? 'block' : 'none';
+        });
+
+        editCard.querySelector('.meta-edit-cancel').addEventListener('click', () => {
+          editingIndex = null;
+          render();
+        });
+
+        editCard.querySelector('.meta-edit-apply').addEventListener('click', () => {
+          const updatedKey = editKeyEl.value.trim();
+          if (!updatedKey) {
+            UIUtils.showToast('Field name cannot be empty.', 'warning');
+            return;
+          }
+          if (templateKeys.some((d, i) => i !== idx && d.key.toLowerCase() === updatedKey.toLowerCase())) {
+            UIUtils.showToast('Another field with that name already exists.', 'warning');
+            return;
+          }
+          const updatedDef = { key: updatedKey };
+          if (editTypeEl.value === 'Enum') {
+            const opts = parseEnumOptions(editOptsEl.value);
+            if (opts.length === 0) {
+              UIUtils.showToast('Dropdowns require at least one option.', 'warning');
+              return;
+            }
+            updatedDef.field_type = ['Enum', opts];
+          } else {
+            updatedDef.field_type = ['String'];
+          }
+          templateKeys[idx] = updatedDef;
+          editingIndex = null;
+          dirty.markDirty();
+          render();
+        });
+      }
+    }
+
+    addBtn.addEventListener('click', () => {
+      const key = keyInput.value.trim();
+      if (!key) return;
+      if (templateKeys.some(def => def.key.toLowerCase() === key.toLowerCase())) {
+        UIUtils.showToast('Key already exists in template.', 'warning');
+        return;
+      }
+      const fieldDef = { key };
+      if (typeSelect.value === 'Enum') {
+        const opts = parseEnumOptions(optionsInput.value);
+        if (opts.length === 0) {
+          UIUtils.showToast('Dropdowns require at least one option.', 'warning');
+          return;
+        }
+        fieldDef.field_type = ['Enum', opts];
+      } else {
+        fieldDef.field_type = ['String'];
+      }
+      templateKeys.push(fieldDef);
+      keyInput.value = '';
       optionsInput.value = '';
-    }
-  });
+      dirty.markDirty();
+      render();
+    });
 
-  // Load existing template
-  try {
-    const res = await ApiUtils.request('/api/v1/settings/project_metadata_template');
-    if (Array.isArray(res)) {
-      currentTemplateKeys = res;
-    }
-  } catch (e) {
-    console.warn("Failed to load metadata template, starting fresh.", e);
-  }
-
-  function renderTemplateList() {
-    if (currentTemplateKeys.length === 0) {
-      templateListEl.innerHTML = `<span style="color: var(--text-secondary); font-style: italic;">No template keys defined.</span>`;
-      return;
-    }
-
-    templateListEl.innerHTML = currentTemplateKeys.map((def, index) => {
-      let typeLabel = def.field_type;
-      if (typeof def.field_type === 'object' && def.field_type[0] === 'Enum') {
-          typeLabel = `Dropdown (${def.field_type[1].length} options)`;
-      } else if (def.field_type === 'String' || (typeof def.field_type === 'object' && def.field_type[0] === 'String')) {
-          typeLabel = 'Text';
+    saveBtn.addEventListener('click', async () => {
+      try {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving...';
+        await ApiUtils.request(`/api/v1/settings/${settingKey}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value: templateKeys })
+        });
+        dirty.markClean();
+        UIUtils.showToast(successMessage, 'success');
+      } catch (e) {
+        UIUtils.handleError(e, 'Failed to save template.');
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Save Template';
       }
+    });
 
-      return `
-      <div style="display: flex; align-items: center; justify-content: space-between; background: var(--bg-dark-2); padding: 8px 12px; margin-bottom: 5px; border-radius: 4px; border: 1px solid var(--border-color); max-width: 400px;">
-        <div style="display: flex; flex-direction: column;">
-            <span style="font-weight: bold;">${def.key}</span>
-            <span style="font-size: 0.8em; color: var(--text-secondary);">${typeLabel}</span>
-        </div>
-        <button onclick="removeTemplateKey(${index})" style="background: none; border: none; color: #ff4444; cursor: pointer; font-weight: bold;">✕</button>
-      </div>
-    `}).join('');
+    render();
   }
 
-  window.removeTemplateKey = function(index) {
-    currentTemplateKeys.splice(index, 1);
-    renderTemplateList();
-  };
-
-  addKeyBtn.addEventListener('click', () => {
-    const key = newKeyInput.value.trim();
-    if (!key) return;
-    
-    if (currentTemplateKeys.some(def => def.key === key)) {
-      UIUtils.showToast("Key already exists in template.", "warning");
-      return;
-    }
-
-    const type = typeSelect.value;
-    let fieldDef = { key: key };
-
-    if (type === 'Enum') {
-        const rawOptions = optionsInput.value.split(',').map(s => s.trim()).filter(s => s.length > 0);
-        if (rawOptions.length === 0) {
-            UIUtils.showToast("Dropdowns require at least one option.", "warning");
-            return;
-        }
-        fieldDef.field_type = ["Enum", rawOptions];
-    } else {
-        fieldDef.field_type = ["String"];
-    }
-
-    currentTemplateKeys.push(fieldDef);
-    newKeyInput.value = '';
-    optionsInput.value = '';
-    renderTemplateList();
+  await wireMetadataTemplateSetting({
+    settingKey: 'project_metadata_template',
+    listEl: document.getElementById('metadata-template-list'),
+    keyInput: document.getElementById('new-template-key'),
+    typeSelect: document.getElementById('new-template-type'),
+    optionsContainer: document.getElementById('options-container'),
+    optionsInput: document.getElementById('new-template-options'),
+    addBtn: document.getElementById('add-template-key-btn'),
+    saveBtn: document.getElementById('save-template-btn'),
+    successMessage: 'Project metadata template saved.'
   });
 
-  saveTemplateBtn.addEventListener('click', async () => {
-    try {
-      saveTemplateBtn.disabled = true;
-      saveTemplateBtn.textContent = 'Saving...';
-      
-      await ApiUtils.request('/api/v1/settings/project_metadata_template', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value: currentTemplateKeys })
-      });
-      
-      UIUtils.showToast('Metadata template saved successfully.', "success");
-    } catch (e) {
-      UIUtils.handleError(e, "Failed to save template.");
-    } finally {
-      saveTemplateBtn.disabled = false;
-      saveTemplateBtn.textContent = 'Save Template';
-    }
+  await wireMetadataTemplateSetting({
+    settingKey: 'community_metadata_template',
+    listEl: document.getElementById('community-metadata-template-list'),
+    keyInput: document.getElementById('community-new-template-key'),
+    typeSelect: document.getElementById('community-new-template-type'),
+    optionsContainer: document.getElementById('community-options-container'),
+    optionsInput: document.getElementById('community-new-template-options'),
+    addBtn: document.getElementById('community-add-template-key-btn'),
+    saveBtn: document.getElementById('community-save-template-btn'),
+    successMessage: 'Community metadata template saved.'
   });
-
-  renderTemplateList();
-
-  // --- Community Metadata Template ---
-  let communityTemplateKeys = [];
-  const communityTemplateListEl = document.getElementById('community-metadata-template-list');
-  const communityNewKeyInput = document.getElementById('community-new-template-key');
-  const communityAddKeyBtn = document.getElementById('community-add-template-key-btn');
-  const communityTypeSelect = document.getElementById('community-new-template-type');
-  const communityOptionsInput = document.getElementById('community-new-template-options');
-  const communitySaveTemplateBtn = document.getElementById('community-save-template-btn');
-
-  communityTypeSelect.addEventListener('change', (e) => {
-    const optionsContainer = document.getElementById('community-options-container');
-    if (e.target.value === 'Enum') {
-      optionsContainer.style.display = 'block';
-    } else {
-      optionsContainer.style.display = 'none';
-      communityOptionsInput.value = '';
-    }
-  });
-
-  try {
-    const res = await ApiUtils.request('/api/v1/settings/community_metadata_template');
-    if (Array.isArray(res)) {
-      communityTemplateKeys = res;
-    }
-  } catch (e) {
-    console.warn("Failed to load community metadata template, starting fresh.", e);
-  }
-
-  function renderCommunityTemplateList() {
-    if (communityTemplateKeys.length === 0) {
-      communityTemplateListEl.innerHTML = `<span style="color: var(--text-secondary); font-style: italic;">No template keys defined.</span>`;
-      return;
-    }
-
-    communityTemplateListEl.innerHTML = communityTemplateKeys.map((def, index) => {
-      let typeLabel = def.field_type;
-      if (typeof def.field_type === 'object' && def.field_type[0] === 'Enum') {
-          typeLabel = `Dropdown (${def.field_type[1].length} options)`;
-      } else if (def.field_type === 'String' || (typeof def.field_type === 'object' && def.field_type[0] === 'String')) {
-          typeLabel = 'Text';
-      }
-
-      return `
-      <div style="display: flex; align-items: center; justify-content: space-between; background: var(--bg-dark-2); padding: 8px 12px; margin-bottom: 5px; border-radius: 4px; border: 1px solid var(--border-color); max-width: 400px;">
-        <div style="display: flex; flex-direction: column;">
-            <span style="font-weight: bold;">${def.key}</span>
-            <span style="font-size: 0.8em; color: var(--text-secondary);">${typeLabel}</span>
-        </div>
-        <button onclick="removeCommunityTemplateKey(${index})" style="background: none; border: none; color: #ff4444; cursor: pointer; font-weight: bold;">✕</button>
-      </div>
-    `}).join('');
-  }
-
-  window.removeCommunityTemplateKey = function(index) {
-    communityTemplateKeys.splice(index, 1);
-    renderCommunityTemplateList();
-  };
-
-  communityAddKeyBtn.addEventListener('click', () => {
-    const key = communityNewKeyInput.value.trim();
-    if (!key) return;
-
-    if (communityTemplateKeys.some(def => def.key === key)) {
-      UIUtils.showToast("Key already exists in template.", "warning");
-      return;
-    }
-
-    const type = communityTypeSelect.value;
-    let fieldDef = { key: key };
-
-    if (type === 'Enum') {
-        const rawOptions = communityOptionsInput.value.split(',').map(s => s.trim()).filter(s => s.length > 0);
-        if (rawOptions.length === 0) {
-            UIUtils.showToast("Dropdowns require at least one option.", "warning");
-            return;
-        }
-        fieldDef.field_type = ["Enum", rawOptions];
-    } else {
-        fieldDef.field_type = ["String"];
-    }
-
-    communityTemplateKeys.push(fieldDef);
-    communityNewKeyInput.value = '';
-    communityOptionsInput.value = '';
-    renderCommunityTemplateList();
-  });
-
-  communitySaveTemplateBtn.addEventListener('click', async () => {
-    try {
-      communitySaveTemplateBtn.disabled = true;
-      communitySaveTemplateBtn.textContent = 'Saving...';
-
-      await ApiUtils.request('/api/v1/settings/community_metadata_template', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value: communityTemplateKeys })
-      });
-
-      UIUtils.showToast('Community metadata template saved successfully.', "success");
-    } catch (e) {
-      UIUtils.handleError(e, "Failed to save template.");
-    } finally {
-      communitySaveTemplateBtn.disabled = false;
-      communitySaveTemplateBtn.textContent = 'Save Template';
-    }
-  });
-
-  renderCommunityTemplateList();
 
   // --- Strain Domains & Taxonomic Groups ---
   function wireStringListSetting({
@@ -510,6 +545,7 @@ async function loadAdminPage(mainElement) {
   }) {
     const items = [...initialItems];
     const disallowed = new Set(disallowValues.map(v => v.toLowerCase()));
+    const dirty = attachDirtyIndicator(saveBtn);
 
     function render() {
       if (items.length === 0) {
@@ -525,6 +561,7 @@ async function loadAdminPage(mainElement) {
       listEl.querySelectorAll('button[data-remove-idx]').forEach(btn => {
         btn.addEventListener('click', () => {
           items.splice(parseInt(btn.dataset.removeIdx, 10), 1);
+          dirty.markDirty();
           render();
         });
       });
@@ -543,6 +580,7 @@ async function loadAdminPage(mainElement) {
       }
       items.push(val);
       inputEl.value = '';
+      dirty.markDirty();
       render();
     });
 
@@ -555,6 +593,7 @@ async function loadAdminPage(mainElement) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ value: items })
         });
+        dirty.markClean();
         UIUtils.showToast(`${label} saved.`, "success");
       } catch (e) {
         UIUtils.handleError(e, `Failed to save ${label.toLowerCase()}.`);
@@ -606,6 +645,7 @@ async function loadAdminPage(mainElement) {
   const sutSaveBtn = document.getElementById('save-sut-btn');
 
   let storageTemplates = window.StorageUI ? await StorageUI.fetchTemplates() : [];
+  const sutDirty = attachDirtyIndicator(sutSaveBtn);
 
   function syncSutDimInputs() {
     const kind = sutLayoutEl.value;
@@ -632,6 +672,7 @@ async function loadAdminPage(mainElement) {
     sutListEl.querySelectorAll('button[data-sut-remove]').forEach(btn => {
       btn.addEventListener('click', () => {
         storageTemplates.splice(parseInt(btn.dataset.sutRemove, 10), 1);
+        sutDirty.markDirty();
         renderStorageTemplatesList();
       });
     });
@@ -660,6 +701,7 @@ async function loadAdminPage(mainElement) {
     }
     storageTemplates.push(entry);
     sutNameEl.value = '';
+    sutDirty.markDirty();
     renderStorageTemplatesList();
   });
 
@@ -672,6 +714,7 @@ async function loadAdminPage(mainElement) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ value: storageTemplates })
       });
+      sutDirty.markClean();
       UIUtils.showToast('Storage unit templates saved.', 'success');
     } catch (e) {
       UIUtils.handleError(e, 'Failed to save storage templates.');

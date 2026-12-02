@@ -36,6 +36,20 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
           </select>
         </div>
 
+        <div class="analytics-filter-field" id="anl-meta-key-wrap" style="display: none;">
+          <label for="anl-meta-key">Project Metadata</label>
+          <select id="anl-meta-key">
+            <option value="">All Metadata</option>
+          </select>
+        </div>
+
+        <div class="analytics-filter-field" id="anl-meta-val-wrap" style="display: none;">
+          <label for="anl-meta-val" id="anl-meta-val-label">Value</label>
+          <select id="anl-meta-val">
+            <option value="">All Values</option>
+          </select>
+        </div>
+
         <div class="analytics-filter-field" id="anl-media-tool-wrap" style="display: none;">
           <label for="anl-media-tool">Imaging Run Tool</label>
           <select id="anl-media-tool">
@@ -155,6 +169,9 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
     category: 'all',
     includeArchived: false,
     mediaTool: '',
+    metadataKey: '',
+    metadataValue: '',
+    metadataTemplate: [],
     selectedProjectIds: null, // null = all accessible projects
     allKnownProjects: [],
     data: null,
@@ -178,6 +195,11 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
 
   const groupByEl = document.getElementById('anl-group-by');
   const categoryEl = document.getElementById('anl-category');
+  const metaKeyWrap = document.getElementById('anl-meta-key-wrap');
+  const metaKeyEl = document.getElementById('anl-meta-key');
+  const metaValWrap = document.getElementById('anl-meta-val-wrap');
+  const metaValLabel = document.getElementById('anl-meta-val-label');
+  const metaValEl = document.getElementById('anl-meta-val');
   const mediaToolWrap = document.getElementById('anl-media-tool-wrap');
   const mediaToolEl = document.getElementById('anl-media-tool');
   const includeArchEl = document.getElementById('anl-include-archived');
@@ -211,6 +233,10 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
     if (state.mediaTool) {
       params.set('media_tool', state.mediaTool);
     }
+    if (state.metadataKey && state.metadataValue) {
+      params.set('metadata_key', state.metadataKey);
+      params.set('metadata_value', state.metadataValue);
+    }
     if (extraFormat) {
       params.set('format', extraFormat);
     }
@@ -230,11 +256,75 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
     }
   }
 
+  function collectMetadataOptions() {
+    const keyToValues = new Map();
+    const ensureKey = (k) => {
+      if (!k) return null;
+      if (!keyToValues.has(k)) keyToValues.set(k, new Set());
+      return keyToValues.get(k);
+    };
+    (state.metadataTemplate || []).forEach(def => {
+      if (!def || !def.key) return;
+      const set = ensureKey(def.key);
+      if (Array.isArray(def.field_type) && def.field_type[0] === 'Enum' && Array.isArray(def.field_type[1])) {
+        def.field_type[1].forEach(opt => {
+          const clean = String(opt || '').trim();
+          if (clean) set.add(clean);
+        });
+      }
+    });
+    (state.allKnownProjects || []).forEach(p => {
+      if (p.metadata && typeof p.metadata === 'object' && !Array.isArray(p.metadata)) {
+        Object.entries(p.metadata).forEach(([k, v]) => {
+          if (v === null || v === undefined) return;
+          const clean = String(v).trim();
+          const set = ensureKey(k);
+          if (set && clean) set.add(clean);
+        });
+      }
+    });
+    return keyToValues;
+  }
+
+  function syncMetadataFilterControls() {
+    const keyToValues = collectMetadataOptions();
+    const keys = [...keyToValues.keys()].sort((a, b) => a.localeCompare(b));
+    if (keys.length === 0) {
+      metaKeyWrap.style.display = 'none';
+      metaValWrap.style.display = 'none';
+      state.metadataKey = '';
+      state.metadataValue = '';
+      return;
+    }
+    metaKeyWrap.style.display = 'flex';
+    if (state.metadataKey && !keyToValues.has(state.metadataKey)) {
+      state.metadataKey = '';
+      state.metadataValue = '';
+    }
+    metaKeyEl.innerHTML = '<option value="">None</option>' +
+      keys.map(k => `<option value="${UIUtils.escapeHTML(k)}" ${k === state.metadataKey ? 'selected' : ''}>${UIUtils.escapeHTML(k)}</option>`).join('');
+
+    if (!state.metadataKey) {
+      metaValWrap.style.display = 'none';
+      state.metadataValue = '';
+      return;
+    }
+    metaValWrap.style.display = 'flex';
+    metaValLabel.textContent = state.metadataKey;
+    const vals = [...(keyToValues.get(state.metadataKey) || [])].sort((a, b) => a.localeCompare(b));
+    metaValEl.innerHTML = '<option value="">All Values</option>' +
+      vals.map(v => `<option value="${UIUtils.escapeHTML(v)}" ${v === state.metadataValue ? 'selected' : ''}>${UIUtils.escapeHTML(v)}</option>`).join('') +
+      `<option value="__unset__" ${state.metadataValue === '__unset__' ? 'selected' : ''}>(Unset)</option>`;
+  }
+
   function renderProjectPickerList() {
     const q = (projSearchEl.value || '').trim().toLowerCase();
     const visible = state.allKnownProjects.filter(p => {
       if (!q) return true;
-      return `${p.project_short_id} ${p.project_name} ${p.status}`.toLowerCase().includes(q);
+      const metaText = p.metadata && typeof p.metadata === 'object'
+        ? Object.entries(p.metadata).map(([k, v]) => `${k} ${v}`).join(' ')
+        : '';
+      return `${p.project_short_id} ${p.project_name} ${p.status} ${metaText}`.toLowerCase().includes(q);
     });
     if (visible.length === 0) {
       projListEl.innerHTML = `<div class="text-secondary" style="padding: 8px; font-size: 0.85rem;">No matching projects.</div>`;
@@ -242,12 +332,16 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
     }
     projListEl.innerHTML = visible.map(p => {
       const checked = !state.selectedProjectIds || state.selectedProjectIds.has(p.project_short_id);
+      const activeMetaVal = state.metadataKey && p.metadata && p.metadata[state.metadataKey]
+        ? `${state.metadataKey}: ${p.metadata[state.metadataKey]}`
+        : '';
+      const metaSuffix = activeMetaVal ? ` · ${activeMetaVal}` : '';
       return `
         <label class="analytics-proj-option">
           <input type="checkbox" class="anl-proj-cb" value="${UIUtils.escapeHTML(p.project_short_id)}" ${checked ? 'checked' : ''}>
           <code>${UIUtils.escapeHTML(p.project_short_id)}</code>
           <span class="analytics-proj-name">${UIUtils.escapeHTML(p.project_name)}</span>
-          <span class="storage-tree-inline-meta">${p.unique_strains} strain${p.unique_strains === 1 ? '' : 's'}</span>
+          <span class="storage-tree-inline-meta">${p.unique_strains} strain${p.unique_strains === 1 ? '' : 's'}${UIUtils.escapeHTML(metaSuffix)}</span>
         </label>
       `;
     }).join('');
@@ -824,6 +918,11 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
 
     lines.push('### Project Summary');
     lines.push('');
+    if (state.metadataKey && state.metadataValue) {
+      const valLabel = state.metadataValue === '__unset__' ? '(Unset)' : state.metadataValue;
+      lines.push(`_Filter: ${state.metadataKey} = ${valLabel}_`);
+      lines.push('');
+    }
     const hasImages = t.registered_images !== null && t.registered_images !== undefined;
     if (hasImages) {
       lines.push('| Project | Unique Strains | Shared | Species | Source | Experimental | Plates | Images | Colonies Imaged |');
@@ -910,6 +1009,7 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
       state.data = data;
       if (refreshProjectCatalog || state.allKnownProjects.length === 0) {
         state.allKnownProjects = (data.by_project || []).slice();
+        syncMetadataFilterControls();
         renderProjectPickerList();
       }
       updateProjectToggleLabel();
@@ -935,6 +1035,22 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
     fetchAndRender(false);
   });
 
+  metaKeyEl.addEventListener('change', () => {
+    const hadFilter = Boolean(state.metadataKey && state.metadataValue);
+    state.metadataKey = metaKeyEl.value;
+    state.metadataValue = '';
+    syncMetadataFilterControls();
+    renderProjectPickerList();
+    if (hadFilter) {
+      fetchAndRender(false);
+    }
+  });
+
+  metaValEl.addEventListener('change', () => {
+    state.metadataValue = metaValEl.value;
+    fetchAndRender(false);
+  });
+
   mediaToolEl.addEventListener('change', () => {
     state.mediaTool = mediaToolEl.value;
     fetchAndRender(false);
@@ -943,6 +1059,8 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
   includeArchEl.addEventListener('change', () => {
     state.includeArchived = includeArchEl.checked;
     state.selectedProjectIds = null;
+    state.metadataValue = '';
+    syncMetadataFilterControls();
     fetchAndRender(true);
   });
 
@@ -1010,6 +1128,13 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
   document.getElementById('anl-btn-export-csv').addEventListener('click', () => {
     window.location.href = `/api/v1/analytics/strains-summary${buildQueryParams('csv')}`;
   });
+
+  try {
+    const tmpl = await ApiUtils.request('/api/v1/settings/project_metadata_template');
+    if (Array.isArray(tmpl)) state.metadataTemplate = tmpl;
+  } catch (_e) {
+    state.metadataTemplate = [];
+  }
 
   await fetchAndRender(true);
 }

@@ -285,14 +285,17 @@ async function loadCommunityDetailsPage(mainElement, communityId) {
       let valueInputHtml = '';
 
       if (def && typeof def.field_type === 'object' && def.field_type[0] === 'Enum') {
-        const options = def.field_type[1];
+        const options = Array.isArray(def.field_type[1]) ? def.field_type[1] : [];
+        const hasLegacy = existingVal && !options.includes(existingVal);
         const opts = options.map(opt =>
-          `<option value="${opt}" ${existingVal === opt ? 'selected' : ''}>${opt}</option>`
-        ).join('');
+          `<option value="${UIUtils.escapeHTML(opt)}" ${existingVal === opt ? 'selected' : ''}>${UIUtils.escapeHTML(opt)}</option>`
+        ).join('') + (hasLegacy
+          ? `<option value="${UIUtils.escapeHTML(existingVal)}" selected>${UIUtils.escapeHTML(existingVal)} (legacy)</option>`
+          : '');
         valueInputHtml = `<select class="meta-value" style="flex-grow: 1; margin-bottom: 0;">
           <option value="">Select a value...</option>${opts}</select>`;
       } else {
-        valueInputHtml = `<input type="text" class="meta-value" value="${existingVal}" placeholder="Value" style="flex-grow: 1;">`;
+        valueInputHtml = `<input type="text" class="meta-value" value="${UIUtils.escapeHTML(existingVal)}" placeholder="Value" style="flex-grow: 1;">`;
       }
 
       metadataRows += `
