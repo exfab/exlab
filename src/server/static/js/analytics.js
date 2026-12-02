@@ -23,7 +23,7 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
           <label for="anl-group-by">Group By</label>
           <select id="anl-group-by">
             <option value="organism_group" selected>Organism Group (Growth Form)</option>
-            <option value="domain">ExFAB Domain</option>
+            <option value="domain">Domain</option>
           </select>
         </div>
 
@@ -332,7 +332,7 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
 
   function renderGroupsChartAndCards() {
     const groups = activeGroups();
-    const labelMode = state.groupBy === 'domain' ? 'ExFAB Domain' : 'Organism Group';
+    const labelMode = state.groupBy === 'domain' ? 'Domain' : 'Organism Group';
     document.getElementById('anl-chart-title').textContent = `Unique Strains by ${labelMode}`;
     document.getElementById('anl-group-cards-title').textContent = `${labelMode} Summary`;
 

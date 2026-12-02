@@ -589,7 +589,7 @@ let test_canonical_analysis_runs_images_and_colonies_imaged _switch () =
               ("time", `Int (i + 1));
               ( "uri",
                 `String
-                  (Printf.sprintf "gs://exfab-data/run/%s_%d.cr3" checksum i) );
+                  (Printf.sprintf "gs://lab-data/run/%s_%d.cr3" checksum i) );
               ("media_type", `String "image");
             ])
     in
@@ -597,7 +597,7 @@ let test_canonical_analysis_runs_images_and_colonies_imaged _switch () =
       `Assoc
         [
           ("tool_name", `String tool_name);
-          ("storage_base_uri", `String ("gs://exfab-data/runs/" ^ checksum));
+          ("storage_base_uri", `String ("gs://lab-data/runs/" ^ checksum));
           ("dataset_checksum", `String ("sha256:" ^ checksum));
           ("artifacts", `Assoc []);
           ("plate_media", `Assoc [ (plate_short, `List pts) ]);
@@ -819,7 +819,7 @@ let suite =
           "Source vs Experimental scope and archived sample filtering" `Quick
           test_category_scope_and_archived_filtering;
         Alcotest_lwt.test_case
-          "ExFAB domain rollup and classification coverage metrics" `Quick
+          "Domain rollup and classification coverage metrics" `Quick
           test_domain_rollup_and_classification_coverage;
         Alcotest_lwt.test_case
           "Plates and occupied wells exclude storage cryovials and archived \

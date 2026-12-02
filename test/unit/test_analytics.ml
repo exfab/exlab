@@ -30,7 +30,7 @@ let test_empty_dataset () =
     (List.map (fun g -> g.name) res.by_organism_group)
 
 let test_species_formatting_and_metrics_fallback () =
-  let p = make_project 1 "UCR-029" "Maresca Soil" in
+  let p = make_project 1 "PROJ-001" "Soil Isolates" in
   let sample_rows =
     [
       make_sample ~project_id:1 ~sample_id:1 ~category:Source ~strain_id:10
@@ -49,7 +49,7 @@ let test_species_formatting_and_metrics_fallback () =
         project_id = 1;
         tool_name = "S&P Imager";
         version_number = 1;
-        storage_base_uri = "gs://exfab-data/ucr_029/EXPERIMENT";
+        storage_base_uri = "gs://lab-data/proj_001/EXPERIMENT";
         summary_metrics =
           Some
             (`Assoc
