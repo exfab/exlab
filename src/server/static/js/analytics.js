@@ -553,11 +553,18 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
       const colCell = p.colonies_imaged !== null && p.colonies_imaged !== undefined
         ? fmtNum(p.colonies_imaged)
         : '<span class="text-secondary">—</span>';
+      const metaValRaw = state.metadataKey && p.metadata && p.metadata[state.metadataKey] !== undefined && p.metadata[state.metadataKey] !== null
+        ? String(p.metadata[state.metadataKey]).trim()
+        : '';
+      const metaSubLine = state.metadataKey
+        ? `<div class="storage-tree-inline-meta" style="margin-top: 2px;">${UIUtils.escapeHTML(state.metadataKey)}: ${metaValRaw ? UIUtils.escapeHTML(metaValRaw) : '—'}</div>`
+        : '';
       return `
         <tr>
           <td>
             <a href="/projects/${p.project_id}?from=analytics" class="id-link anl-spa-link">${UIUtils.escapeHTML(p.project_short_id)}</a>
             <div class="text-secondary" style="font-size: 0.82rem;">${UIUtils.escapeHTML(p.project_name)}</div>
+            ${metaSubLine}
           </td>
           <td>${UIUtils.escapeHTML(p.status)}</td>
           <td data-order="${p.unique_strains}"><strong>${fmtNum(p.unique_strains)}</strong></td>
@@ -1043,6 +1050,8 @@ async function loadAnalyticsPage(mainElement, _currentUser) {
     renderProjectPickerList();
     if (hadFilter) {
       fetchAndRender(false);
+    } else if (state.data) {
+      renderProjectsTable();
     }
   });
 
