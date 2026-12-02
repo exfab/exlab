@@ -2957,7 +2957,7 @@ paths:
         - Analytics
       summary: Strain, species, plate, and canonical imaging analytics summary
       description: |
-        Returns deduplicated strain, species, organism-group (growth habit), ExFAB domain,
+        Returns deduplicated strain, species, organism-group (growth habit), domain,
         per-project, plate, and canonical analysis run media rollups scoped to the
         authenticated user's accessible projects.
       parameters:
