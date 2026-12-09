@@ -38,6 +38,8 @@ tags:
     description: Hierarchical barcoded storage units (Lab, Freezer, Shelf, Rack, Box), arrayed container placements, and 1-step cryovial storage
   - name: Analytics
     description: Cross-project strain, species, plate, and canonical analysis run media analytics
+  - name: Lookup
+    description: Universal barcode and identifier lookup across ExLab resources
 paths:
   /projects:
     get:
@@ -3067,6 +3069,49 @@ paths:
         '404':
           description: Requested project_id was not found
 
+  /lookup:
+    get:
+      tags:
+        - Lookup
+      summary: Look up resources by ID, UUID, short ID, or barcode
+      description: Searches across projects, samples, plates, strains, communities, products, result definitions, and storage units, respecting project-level RBAC scoping.
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema:
+            type: string
+          description: Identifier, short ID, UUID, or strain name to look up.
+        - in: query
+          name: scope
+          required: false
+          schema:
+            type: string
+            enum:
+              - all
+              - sample
+              - plate
+              - project
+              - strain
+              - community
+              - product
+              - result_definition
+              - result-definition
+              - storage_unit
+              - storage-unit
+              - storage
+            default: all
+          description: Restrict lookup to a specific resource type (defaults to `all`).
+      responses:
+        '200':
+          description: Matching resources for the query
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LookupResponse'
+        '400':
+          description: Missing `q` parameter or invalid `scope`
+
 components:
   schemas:
     Project:
@@ -4539,3 +4584,37 @@ components:
               type: integer
             samples_without_strain:
               type: integer
+
+    LookupMatchItem:
+      type: object
+      properties:
+        resource_type:
+          type: string
+          enum:
+            - sample
+            - plate
+            - project
+            - strain
+            - community
+            - product
+            - result_definition
+            - storage_unit
+        id:
+          type: integer
+        short_id:
+          type: string
+          nullable: true
+        name:
+          type: string
+        url:
+          type: string
+
+    LookupResponse:
+      type: object
+      properties:
+        query:
+          type: string
+        matches:
+          type: array
+          items:
+            $ref: '#/components/schemas/LookupMatchItem'
