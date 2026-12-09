@@ -26,7 +26,6 @@ async function loadCommunityDetailsPage(mainElement, communityId) {
 
   let currentData = null;
   let strainMap = {};
-  let strainData = [];
   let metadataTemplate = [];
 
   function renderViewMode() {
@@ -163,14 +162,14 @@ async function loadCommunityDetailsPage(mainElement, communityId) {
     const memberTaxon = document.getElementById('member-taxon');
 
     let editingMemberId = null;
-    
-    if (!memberStrainAutocomplete && memberStrainContainer) {
+
+    if (memberStrainContainer) {
       memberStrainAutocomplete = new AutocompleteComponent(memberStrainContainer, {
         placeholder: 'Search for a strain (optional)...',
         fetchItems: async (query) => {
           const res = await fetch(`/api/v1/strains?search=${encodeURIComponent(query)}`);
           const json = await res.json();
-          return json.data.map(s => ({
+          return (json.data || []).map(s => ({
             id: s.id,
             label: `[${s.strain_name}] ${s.genus} ${s.species || 'Unknown'}`
           }));
@@ -239,16 +238,37 @@ async function loadCommunityDetailsPage(mainElement, communityId) {
     });
 
     document.querySelectorAll('.edit-member-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        editingMemberId = parseInt(btn.dataset.id, 10);
+      btn.addEventListener('click', async () => {
+        const memberId = parseInt(btn.dataset.id, 10);
+        editingMemberId = memberId;
         memberLabel.value = btn.dataset.label;
-        memberStrain.value = btn.dataset.strainId;
         memberTaxon.value = btn.dataset.taxon;
         addMemberForm.style.display = 'block';
         addMemberBtn.style.display = 'none';
 
-        memberStrain.innerHTML = '<option value="">(Unknown / Uncultured)</option>' +
-          strainData.map(s => `<option value="${s.id}" ${String(s.id) === btn.dataset.strainId ? 'selected' : ''}>${s.strain_name} (${s.genus} ${s.species || 'Unknown'})</option>`).join('');
+        if (memberStrainAutocomplete) {
+          const strainId = btn.dataset.strainId ? parseInt(btn.dataset.strainId, 10) : null;
+          if (strainId) {
+            const fallbackLabel = strainMap[strainId] || `Strain ${strainId}`;
+            memberStrainAutocomplete.selectItem({ id: strainId, label: fallbackLabel });
+            try {
+              const sRes = await fetch(`/api/v1/strains/${strainId}`);
+              if (sRes.ok && editingMemberId === memberId) {
+                const sJson = await sRes.json();
+                if (sJson && sJson.strain) {
+                  const s = sJson.strain;
+                  const label = `[${s.strain_name}] ${s.genus} ${s.species || 'Unknown'}`;
+                  strainMap[strainId] = s.strain_name;
+                  memberStrainAutocomplete.selectItem({ id: strainId, label });
+                }
+              }
+            } catch (e) {
+              console.warn("Could not fetch strain details for member edit", e);
+            }
+          } else {
+            memberStrainAutocomplete.selectItem(null);
+          }
+        }
       });
     });
 
