@@ -150,7 +150,7 @@ let search_query =
   (t3 string string string ->* strain_t)
     (Printf.sprintf
        "SELECT %s FROM strains WHERE strain_name ILIKE '%%' || ? || '%%' OR \
-        genus ILIKE '%%' || ? || '%%' OR species ILIKE '%%' || ? || '%%'LIMIT \
+        genus ILIKE '%%' || ? || '%%' OR species ILIKE '%%' || ? || '%%' LIMIT \
         50"
        select_fields)
 
