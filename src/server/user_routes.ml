@@ -122,8 +122,8 @@ let update_user_handler request =
         in
         Lwt.return (Ok (Api_types.User.to_safe_user updated_user))
       in
-      Api_utils.handle_response ~status:`Created
-        ~serializer:Api_types.User.yojson_of_safe_user result
+      Api_utils.handle_response ~serializer:Api_types.User.yojson_of_safe_user
+        result
 
 (** Handles `DELETE /api/v1/users/:identifier`.
 
