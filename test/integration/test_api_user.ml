@@ -175,6 +175,28 @@ let test_managers_can_search_users_rbac _switch () =
   in
   Lwt.return ()
 
+let test_update_user_returns_200 _switch () =
+  let open Lwt.Syntax in
+  let open Yojson.Safe.Util in
+  let* email, _app =
+    Test_utils.create_scoped_user ~prefix:"upd_status" ~role_str:"project_user"
+  in
+  let body = Printf.sprintf {|{"email": %S, "role": "lab_manager"}|} email in
+  let* res =
+    Test_utils.assert_json_put ~handler
+      ~path:(Printf.sprintf "/api/v1/users/%s" email)
+      ~body ~expected_status:200 "PUT /api/v1/users/:identifier returns 200 OK"
+  in
+  let* body_str = Dream.body res in
+  Alcotest.(check bool)
+    "Updated user response omits password_hash" false
+    (Re.execp (Re.compile (Re.str "password_hash")) body_str);
+  let role_after =
+    Yojson.Safe.from_string body_str |> member "role" |> to_string
+  in
+  Alcotest.(check string) "Role updated to lab_manager" "lab_manager" role_after;
+  Lwt.return ()
+
 let suite =
   [
     ( "User API",
@@ -184,6 +206,8 @@ let suite =
         Alcotest_lwt.test_case "Search Users" `Quick test_search_users;
         Alcotest_lwt.test_case "Managers Can Search Users (RBAC)" `Quick
           test_managers_can_search_users_rbac;
+        Alcotest_lwt.test_case "Update User Returns 200" `Quick
+          test_update_user_returns_200;
         Alcotest_lwt.test_case "Reject Missing Fields" `Quick
           test_create_missing_fields;
         Alcotest_lwt.test_case "Reject Malformed JSON on Update" `Quick
