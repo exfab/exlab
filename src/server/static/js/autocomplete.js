@@ -76,7 +76,7 @@ class AutocompleteComponent {
             this.renderDropdown();
         } catch (error) {
             console.error('Autocomplete search failed:', error);
-            this.dropdownElement.innerHTML = '<div style="padding: 8px; color: var(--error-color);">Error searching</div>';
+            this.dropdownElement.innerHTML = '<div style="padding: 8px; color: var(--error-color, #dc3545);">Error searching</div>';
         }
     }
 

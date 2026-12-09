@@ -180,7 +180,7 @@ paths:
       tags:
         - Projects
       summary: Assign user to project
-      description: Assigns a user to a project. Requires Admin or Lab Manager role.
+      description: Assigns a user to a project. Requires Admin, Lab Manager, or assigned Project Manager role.
       parameters:
         - in: path
           name: identifier
@@ -203,7 +203,7 @@ paths:
       tags:
         - Projects
       summary: Remove user from project
-      description: Removes a user from a project. Requires Admin or Lab Manager role.
+      description: Removes a user from a project. Requires Admin, Lab Manager, or assigned Project Manager role.
       parameters:
         - in: path
           name: identifier
@@ -1916,7 +1916,7 @@ paths:
       tags:
         - Users
       summary: List all users
-      description: Retrieves a list of all users in the system. Requires Admin role.
+      description: Retrieves a list of all users in the system. Requires Admin, Lab Manager, or Project Manager role.
       parameters:
         - in: query
           name: search
