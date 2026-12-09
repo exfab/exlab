@@ -14,7 +14,8 @@ open Lwt_result.Syntax
 
 (** Handles `GET /api/v1/users`.
 
-    Retrieves a list of all users in the system.
+    Retrieves a list of all users in the system, optionally filtered by an email
+    search term. Requires Admin, Lab Manager, or Project Manager role.
 
     @return
       A JSON response containing a list of all safe users and a total count. *)
@@ -141,7 +142,11 @@ let delete_user_handler request =
 let routes =
   [
     Dream.get "/api/v1/users"
-      (Auth.role_required [ Core.Types.Admin ] get_all_users_handler);
+      (Auth.role_required
+         [
+           Core.Types.Admin; Core.Types.Lab_manager; Core.Types.Project_manager;
+         ]
+         get_all_users_handler);
     Dream.get "/api/v1/users/:identifier"
       (Auth.role_required [ Core.Types.Admin ] get_user_handler);
     Dream.post "/api/v1/users"

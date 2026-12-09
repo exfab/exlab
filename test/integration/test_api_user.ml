@@ -108,6 +108,73 @@ let test_search_users _switch () =
 
   Lwt.return ()
 
+let test_managers_can_search_users_rbac _switch () =
+  let open Lwt.Syntax in
+  let* _lm_email, lab_mgr_app =
+    Test_utils.create_scoped_user ~prefix:"lm_search" ~role_str:"lab_manager"
+  in
+  let* _pm_email, proj_mgr_app =
+    Test_utils.create_scoped_user ~prefix:"pm_search"
+      ~role_str:"project_manager"
+  in
+  let* target_email, proj_user_app =
+    Test_utils.create_scoped_user ~prefix:"team_target" ~role_str:"project_user"
+  in
+  let search_path = Printf.sprintf "/api/v1/users?search=%s" target_email in
+
+  (* Both Lab_manager and Project_manager can list and search users *)
+  let check_manager_access label app =
+    let* list_res =
+      Test_utils.assert_json_get ~handler:app ~path:"/api/v1/users"
+        ~expected_status:200
+        (label ^ " can GET /api/v1/users")
+    in
+    let* list_body = Dream.body list_res in
+    Alcotest.(check bool)
+      (label ^ " list response omits password_hash")
+      false
+      (Re.execp (Re.compile (Re.str "password_hash")) list_body);
+
+    let* search_res =
+      Test_utils.assert_json_get ~handler:app ~path:search_path
+        ~expected_status:200
+        (label ^ " can search /api/v1/users")
+    in
+    let* search_body = Dream.body search_res in
+    let data =
+      Yojson.Safe.from_string search_body
+      |> Yojson.Safe.Util.member "data"
+      |> Yojson.Safe.Util.to_list
+    in
+    Alcotest.(check int)
+      (label ^ " search finds target user")
+      1 (List.length data);
+
+    (* Admin-only user endpoints remain forbidden *)
+    let* _ =
+      Test_utils.assert_json_post ~handler:app ~path:"/api/v1/users"
+        ~body:
+          {|{"email":"forbid@test.com","password":"password123","role":"project_user"}|}
+        ~expected_status:403
+        (label ^ " cannot POST /api/v1/users")
+    in
+    let* _ =
+      Test_utils.assert_json_get ~handler:app ~path:"/api/v1/users/1"
+        ~expected_status:403
+        (label ^ " cannot GET /api/v1/users/:id")
+    in
+    Lwt.return ()
+  in
+  let* () = check_manager_access "Lab_manager" lab_mgr_app in
+  let* () = check_manager_access "Project_manager" proj_mgr_app in
+
+  (* Project_user remains forbidden from searching users *)
+  let* _ =
+    Test_utils.assert_json_get ~handler:proj_user_app ~path:search_path
+      ~expected_status:403 "Project_user cannot search /api/v1/users"
+  in
+  Lwt.return ()
+
 let suite =
   [
     ( "User API",
@@ -115,6 +182,8 @@ let suite =
         Alcotest_lwt.test_case "Reject Short Password" `Quick
           test_create_short_password;
         Alcotest_lwt.test_case "Search Users" `Quick test_search_users;
+        Alcotest_lwt.test_case "Managers Can Search Users (RBAC)" `Quick
+          test_managers_can_search_users_rbac;
         Alcotest_lwt.test_case "Reject Missing Fields" `Quick
           test_create_missing_fields;
         Alcotest_lwt.test_case "Reject Malformed JSON on Update" `Quick

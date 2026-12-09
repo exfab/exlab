@@ -248,7 +248,8 @@ let get_project_users_handler request =
 
 (** Handles `POST /api/v1/projects/:identifier/users`.
 
-    Assigns a user to a project. Requires Admin or Lab Manager role.
+    Assigns a user to a project. Requires Admin, Lab Manager, or assigned
+    Project Manager role.
 
     @param identifier
       The ID, UUID, or Short ID of the project.
@@ -256,32 +257,33 @@ let get_project_users_handler request =
         email.
     @return An empty response with a [204 No Content] status on success. *)
 let assign_project_user_handler request =
-  let identifier = Dream.param request "identifier" in
   let result =
-    let* project = Api_utils.find_project_by_identifier identifier in
-    let* req =
-      Api_utils.parse_body_json Api_types.Project.project_user_request_of_yojson
-        request
-    in
-    let* user = Api_utils.find_user_by_identifier req.email in
-    Storage.Project_user.assign ~project_id:project.id ~user_id:user.id
+    Auth.with_project_access request "identifier"
+      (fun ~user_id:_ ~user_role:_ ~project ->
+        let* req =
+          Api_utils.parse_body_json
+            Api_types.Project.project_user_request_of_yojson request
+        in
+        let* user = Api_utils.find_user_by_identifier req.email in
+        Storage.Project_user.assign ~project_id:project.id ~user_id:user.id)
   in
   Api_utils.handle_unit_result result
 
 (** Handles `DELETE /api/v1/projects/:identifier/users/:user_identifier`.
 
-    Removes a user from a project. Requires Admin or Lab Manager role.
+    Removes a user from a project. Requires Admin, Lab Manager, or assigned
+    Project Manager role.
 
     @param identifier The ID, UUID, or Short ID of the project.
     @param user_identifier The ID, UUID, or email of the user to remove.
     @return An empty response with a [204 No Content] status on success. *)
 let remove_project_user_handler request =
-  let identifier = Dream.param request "identifier" in
   let user_identifier = Dream.param request "user_identifier" in
   let result =
-    let* project = Api_utils.find_project_by_identifier identifier in
-    let* user = Api_utils.find_user_by_identifier user_identifier in
-    Storage.Project_user.remove ~project_id:project.id ~user_id:user.id
+    Auth.with_project_access request "identifier"
+      (fun ~user_id:_ ~user_role:_ ~project ->
+        let* user = Api_utils.find_user_by_identifier user_identifier in
+        Storage.Project_user.remove ~project_id:project.id ~user_id:user.id)
   in
   Api_utils.handle_unit_result result
 
@@ -649,14 +651,18 @@ let routes =
     Dream.get "/api/v1/projects/:identifier/users" get_project_users_handler;
     Dream.post "/api/v1/projects/:identifier/users"
       (Auth.role_required
-         [ Core.Types.Admin; Core.Types.Lab_manager ]
+         [
+           Core.Types.Admin; Core.Types.Lab_manager; Core.Types.Project_manager;
+         ]
          assign_project_user_handler);
     Dream.post "/api/v1/projects/:identifier/plates/plan" plan_plates_handler;
     Dream.post "/api/v1/projects/:identifier/plates/transfer-map"
       generate_transfer_map_handler;
     Dream.delete "/api/v1/projects/:identifier/users/:user_identifier"
       (Auth.role_required
-         [ Core.Types.Admin; Core.Types.Lab_manager ]
+         [
+           Core.Types.Admin; Core.Types.Lab_manager; Core.Types.Project_manager;
+         ]
          remove_project_user_handler);
     Dream.get "/api/v1/projects/:identifier/dashboard"
       get_project_dashboard_handler;

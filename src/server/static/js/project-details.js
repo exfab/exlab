@@ -11,7 +11,7 @@ async function loadProjectDetailsPage(mainElement, projectId) {
     allSamples: [],
     plates: [],
     users: [],
-    isAdmin: false,
+    canManageTeam: false,
     strainMap: {},
     communityMap: {},
     sampleMap: {},
@@ -875,9 +875,9 @@ async function loadProjectDetailsPage(mainElement, projectId) {
         ]);
         
         state.users = usersRes.data || [];
-        state.isAdmin = meRes.role === 'admin' || meRes.role === 'lab_manager';
+        state.canManageTeam = ['admin', 'lab_manager', 'project_manager'].includes(meRes.role);
 
-        if (state.isAdmin) {
+        if (state.canManageTeam) {
             dom.adminTeamControls.style.display = 'block';
             dom.thTeamActions.style.display = 'table-cell';
 
@@ -886,7 +886,10 @@ async function loadProjectDetailsPage(mainElement, projectId) {
                     placeholder: 'Type to search users...',
                     fetchItems: async (query) => {
                         const res = await ApiUtils.request(`/api/v1/users?search=${encodeURIComponent(query)}`);
-                        return (res.data || []).map(u => ({ id: u.email, label: u.email }));
+                        const assignedEmails = new Set(state.users.map(u => u.email));
+                        return (res.data || [])
+                            .filter(u => !assignedEmails.has(u.email))
+                            .map(u => ({ id: u.email, label: u.email }));
                     }
                 });
             }
@@ -897,7 +900,7 @@ async function loadProjectDetailsPage(mainElement, projectId) {
                 <td>${UIUtils.escapeHTML(u.email)}</td>
                 <td><span class="badge">${UIUtils.escapeHTML(u.role)}</span></td>
                 <td>-</td>
-                ${state.isAdmin ? `<td><button onclick="removeUserFromProject('${UIUtils.escapeHTML(u.email)}')" class="button secondary-button" style="padding: 2px 8px; font-size: 12px;">Remove</button></td>` : ''}
+                ${state.canManageTeam ? `<td><button onclick="removeUserFromProject('${UIUtils.escapeHTML(u.email)}')" class="button secondary-button" style="padding: 2px 8px; font-size: 12px;">Remove</button></td>` : ''}
             </tr>
         `).join('');
         
@@ -1714,9 +1717,9 @@ const plateListText = selectedPlates.map((p, i) => `${i+1}. ${p.name} (${p.short
             body: JSON.stringify({ email })
         });
         
-        // Reset the autocomplete input
-        if (userAutocomplete && userAutocomplete.inputElement) {
-            userAutocomplete.inputElement.value = '';
+        // Reset the autocomplete input and selection
+        if (userAutocomplete) {
+            userAutocomplete.selectItem(null);
         }
         
         await fetchAndRenderTeam();
@@ -1729,7 +1732,7 @@ const plateListText = selectedPlates.map((p, i) => `${i+1}. ${p.name} (${p.short
   async function handleRemoveUser(email) {
     if (!confirm(`Remove user ${email} from this project?`)) return;
     try {
-        await ApiUtils.request(`/api/v1/projects/${state.projectId}/users/${email}`, { method: 'DELETE' });
+        await ApiUtils.request(`/api/v1/projects/${state.projectId}/users/${encodeURIComponent(email)}`, { method: 'DELETE' });
         await fetchAndRenderTeam();
         UIUtils.showToast("User removed", "info");
     } catch (e) { 

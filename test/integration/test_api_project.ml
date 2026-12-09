@@ -185,6 +185,115 @@ let test_update_project_preserves_retired_enum_option _switch () =
   in
   Lwt.return ()
 
+let test_project_team_management_rbac _switch () =
+  let open Yojson.Safe.Util in
+  let create_project name =
+    let* res =
+      Test_utils.assert_json_post ~handler ~path:"/api/v1/projects"
+        ~body:(Printf.sprintf {|{"name": %S, "status": "Active"}|} name)
+        ~expected_status:201 ("Create project " ^ name)
+    in
+    let* s = Dream.body res in
+    Lwt.return (Yojson.Safe.from_string s |> member "short_id" |> to_string)
+  in
+  let* proj_a = create_project "Team RBAC Project A" in
+  let* proj_b = create_project "Team RBAC Project B" in
+
+  let* _lm_email, lab_mgr_app =
+    Test_utils.create_scoped_user ~prefix:"team_lm" ~role_str:"lab_manager"
+  in
+  let* pm_email, proj_mgr_app =
+    Test_utils.create_scoped_user ~prefix:"team_pm" ~role_str:"project_manager"
+  in
+  let* pu_email, proj_user_app =
+    Test_utils.create_scoped_user ~prefix:"team_pu" ~role_str:"project_user"
+  in
+  let* target_email, _target_app =
+    Test_utils.create_scoped_user ~prefix:"team_member" ~role_str:"project_user"
+  in
+
+  (* Admin assigns project_manager and project_user to proj_a only *)
+  let* _ =
+    Test_utils.assert_json_post ~handler
+      ~path:(Printf.sprintf "/api/v1/projects/%s/users" proj_a)
+      ~body:(Printf.sprintf {|{"email": %S}|} pm_email)
+      ~expected_status:204 "Admin assigns PM to proj_a"
+  in
+  let* _ =
+    Test_utils.assert_json_post ~handler
+      ~path:(Printf.sprintf "/api/v1/projects/%s/users" proj_a)
+      ~body:(Printf.sprintf {|{"email": %S}|} pu_email)
+      ~expected_status:204 "Admin assigns PU to proj_a"
+  in
+
+  (* Lab_manager can add & remove team members on any project *)
+  let* _ =
+    Test_utils.assert_json_post ~handler:lab_mgr_app
+      ~path:(Printf.sprintf "/api/v1/projects/%s/users" proj_b)
+      ~body:(Printf.sprintf {|{"email": %S}|} target_email)
+      ~expected_status:204 "Lab_manager can add user to any project"
+  in
+  let* _ =
+    Test_utils.assert_json_delete ~handler:lab_mgr_app
+      ~path:(Printf.sprintf "/api/v1/projects/%s/users/%s" proj_b target_email)
+      ~expected_status:204 "Lab_manager can remove user from any project"
+  in
+
+  (* Assigned Project_manager can add & remove team members on proj_a *)
+  let* _ =
+    Test_utils.assert_json_post ~handler:proj_mgr_app
+      ~path:(Printf.sprintf "/api/v1/projects/%s/users" proj_a)
+      ~body:(Printf.sprintf {|{"email": %S}|} target_email)
+      ~expected_status:204 "Assigned PM can add user to proj_a"
+  in
+  let* team_res =
+    Test_utils.assert_json_get ~handler:proj_mgr_app
+      ~path:(Printf.sprintf "/api/v1/projects/%s/users" proj_a)
+      ~expected_status:200 "Assigned PM can list proj_a team"
+  in
+  let* team_body = Dream.body team_res in
+  let team_emails =
+    Yojson.Safe.from_string team_body
+    |> member "data" |> to_list
+    |> List.map (fun u -> u |> member "email" |> to_string)
+  in
+  Alcotest.(check bool)
+    "Target user is in proj_a team" true
+    (List.mem target_email team_emails);
+  let* _ =
+    Test_utils.assert_json_delete ~handler:proj_mgr_app
+      ~path:(Printf.sprintf "/api/v1/projects/%s/users/%s" proj_a target_email)
+      ~expected_status:204 "Assigned PM can remove user from proj_a"
+  in
+
+  (* Unassigned Project_manager is forbidden from modifying proj_b team *)
+  let* _ =
+    Test_utils.assert_json_post ~handler:proj_mgr_app
+      ~path:(Printf.sprintf "/api/v1/projects/%s/users" proj_b)
+      ~body:(Printf.sprintf {|{"email": %S}|} target_email)
+      ~expected_status:403 "Unassigned PM cannot add user to proj_b"
+  in
+  let* _ =
+    Test_utils.assert_json_delete ~handler:proj_mgr_app
+      ~path:(Printf.sprintf "/api/v1/projects/%s/users/%s" proj_b pm_email)
+      ~expected_status:403 "Unassigned PM cannot remove user from proj_b"
+  in
+
+  (* Assigned Project_user is forbidden from adding or removing team members *)
+  let* _ =
+    Test_utils.assert_json_post ~handler:proj_user_app
+      ~path:(Printf.sprintf "/api/v1/projects/%s/users" proj_a)
+      ~body:(Printf.sprintf {|{"email": %S}|} target_email)
+      ~expected_status:403 "Assigned project_user cannot add user to proj_a"
+  in
+  let* _ =
+    Test_utils.assert_json_delete ~handler:proj_user_app
+      ~path:(Printf.sprintf "/api/v1/projects/%s/users/%s" proj_a pm_email)
+      ~expected_status:403
+      "Assigned project_user cannot remove user from proj_a"
+  in
+  Lwt.return ()
+
 let suite =
   [
     ( "Project API",
@@ -203,5 +312,7 @@ let suite =
         Alcotest_lwt.test_case
           "Update project preserves retired Enum metadata option" `Quick
           test_update_project_preserves_retired_enum_option;
+        Alcotest_lwt.test_case "Project Team Management RBAC" `Quick
+          test_project_team_management_rbac;
       ] );
   ]
