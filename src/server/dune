@@ -25,7 +25,8 @@
   http_client
   analysis_run_routes
   storage_location_routes
-  analytics_routes)
+  analytics_routes
+  token_routes)
  (libraries
   exlab.core
   exlab.storage

@@ -13,6 +13,7 @@ let routes =
   @ User_routes.routes @ Setting_routes.routes @ Auth_routes.protected_routes
   @ Community_routes.routes @ Lookup_routes.routes @ Analysis_run_routes.routes
   @ Storage_location_routes.routes @ Analytics_routes.routes
+  @ Token_routes.routes
 
 let app =
   Dream.memory_sessions
@@ -201,6 +202,7 @@ let cleanup_tables =
     "communities";
     "strains";
     "external_db_definitions";
+    "api_tokens";
     "users";
   ]
 

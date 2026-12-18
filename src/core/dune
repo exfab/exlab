@@ -18,7 +18,8 @@
   object_storage
   analysis_run
   storage_location
-  analytics)
+  analytics
+  api_token)
  (libraries
   uuidm
   yojson

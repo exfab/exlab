@@ -2065,7 +2065,7 @@ paths:
       tags:
         - Auth
       summary: Update password
-      description: Updates the current user's password.
+      description: Updates the current user's password. Requires an interactive browser session (cannot be called with an API token).
       requestBody:
         required: true
         content:
@@ -2075,6 +2075,65 @@ paths:
       responses:
         '204':
           description: Password updated
+        '403':
+          description: Interactive session required (API tokens cannot change passwords)
+
+  /tokens:
+    get:
+      tags:
+        - Auth
+      summary: List personal access tokens
+      description: Lists the authenticated user's personal access tokens (metadata and `token_prefix` only; never returns `token_hash` or plaintext secrets).
+      responses:
+        '200':
+          description: List of caller's personal access tokens
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiTokenListResponse'
+    post:
+      tags:
+        - Auth
+      summary: Create a personal access token
+      description: Creates a new revocable personal access token (`exlab_pat_...`) for API or MCP clients. Requires an interactive browser session (cannot be called with an API token). The plaintext token is returned only once in this response.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiTokenCreate'
+      responses:
+        '201':
+          description: Personal access token created (includes one-time `plaintext_token`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiTokenCreated'
+        '400':
+          description: Invalid name, scope, or expiration value
+        '403':
+          description: Interactive session required
+
+  /tokens/{uid}:
+    delete:
+      tags:
+        - Auth
+      summary: Revoke a personal access token
+      description: Revokes a personal access token by its UID (sets `revoked_at`). Users can revoke their own tokens; Admins can revoke any user's token. Read-only tokens cannot call this endpoint.
+      parameters:
+        - in: path
+          name: uid
+          required: true
+          schema:
+            type: string
+          description: The UUID of the personal access token to revoke.
+      responses:
+        '204':
+          description: Token revoked
+        '403':
+          description: Insufficient permissions or read-only token scope
+        '404':
+          description: Token not found
 
   /plates/{identifier}/wells/{coordinate}:
     patch:
@@ -3113,6 +3172,11 @@ paths:
           description: Missing `q` parameter or invalid `scope`
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: "Revocable Personal Access Token (`Authorization: Bearer exlab_pat_...`) minted via `POST /api/v1/tokens`."
   schemas:
     Project:
       type: object
@@ -4618,3 +4682,73 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LookupMatchItem'
+
+    ApiTokenCreate:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          example: Claude MCP Laptop
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [read, read_write]
+          default: [read]
+        expires_in_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+          default: 90
+
+    ApiToken:
+      type: object
+      properties:
+        id:
+          type: integer
+        uid:
+          type: string
+        user_id:
+          type: integer
+        name:
+          type: string
+        token_prefix:
+          type: string
+          example: exlab_pat_ab12cd
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [read, read_write]
+        expires_at:
+          type: number
+          nullable: true
+        last_used_at:
+          type: number
+          nullable: true
+        revoked_at:
+          type: number
+          nullable: true
+        created_at:
+          type: number
+
+    ApiTokenCreated:
+      allOf:
+        - $ref: '#/components/schemas/ApiToken'
+        - type: object
+          properties:
+            plaintext_token:
+              type: string
+              description: Raw `exlab_pat_...` secret returned once at creation time.
+
+    ApiTokenListResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApiToken'
+        count:
+          type: integer
