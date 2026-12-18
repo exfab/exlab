@@ -278,32 +278,15 @@ let fetch_optional_object_text ~config ~uri =
 let max_list_pages = 100
 let max_concurrent_list_requests = 8
 
-let fetch_list_page ~config ~folder_uri ~continuation_token =
-  match
-    Core.Object_storage.sign_list_objects_url ~config ~folder_uri ~delimiter:"/"
-      ?continuation_token ~now:(Unix.time ()) ~expires_in:300 ()
-  with
-  | Error msg -> Lwt.return (Error (`Bad_Request msg))
-  | Ok list_url -> (
-      match%lwt Http_client.get_string list_url with
-      | Error msg -> Lwt.return (Error (`Bad_Request msg))
-      | Ok (status, _body) when status <> 200 ->
-          Lwt.return
-            (Error
-               (`Bad_Request
-                  (Printf.sprintf
-                     "Bucket listing returned HTTP %d (verify folder URI and \
-                      storage credentials)"
-                     status)))
-      | Ok (200, xml_body) ->
-          Lwt.return (Ok (Core.Object_storage.parse_list_bucket_xml xml_body))
-      | Ok (code, _) ->
-          Lwt.return
-            (Error
-               (`Bad_Request (Printf.sprintf "Unexpected bucket status %d" code)))
-      )
+type discovery_state = {
+  uri_of_prefix : string -> string;
+  queue : (string * string option) Queue.t;
+  mutable pages_fetched : int;
+  mutable objects : Core.Object_storage.listed_object list;
+  mutable zarr_stores : string list;
+}
 
-let discover_bucket_folder ~config ~folder_uri =
+let parse_sync_bucket_root folder_uri =
   let trimmed = String.trim folder_uri in
   let scheme_res =
     if String.starts_with ~prefix:"gs://" trimmed then Ok "gs"
@@ -315,71 +298,109 @@ let discover_bucket_folder ~config ~folder_uri =
             (configure credentials in Admin Panel)")
   in
   match scheme_res with
-  | Error e -> Lwt.return (Error e)
+  | Error _ as e -> e
   | Ok scheme -> (
       match Core.Object_storage.parse_bucket_uri ~scheme trimmed with
-      | Error msg -> Lwt.return (Error (`Bad_Request msg))
-      | Ok (bucket, _) ->
-          let uri_of_prefix cp = Printf.sprintf "%s://%s/%s" scheme bucket cp in
-          let queue = Queue.create () in
-          Queue.push (trimmed, None) queue;
-          let pages_fetched = ref 0 in
-          let objects_acc = ref [] in
-          let zarr_stores_acc = ref [] in
-          let rec drain () =
-            if Queue.is_empty queue then
-              Lwt.return (Ok (List.rev !objects_acc, List.rev !zarr_stores_acc))
-            else
-              let remaining = max_list_pages - !pages_fetched in
-              if remaining <= 0 then
-                Lwt.return
-                  (Error
-                     (`Bad_Request
-                        (Printf.sprintf
-                           "Bucket folder exceeds sync listing limit (%d \
-                            pages); narrow storage_base_uri to a specific \
-                            deliverables subfolder"
-                           max_list_pages)))
-              else
-                let batch_size = min max_concurrent_list_requests remaining in
-                let rec take_batch n acc =
-                  if n <= 0 || Queue.is_empty queue then List.rev acc
-                  else take_batch (n - 1) (Queue.pop queue :: acc)
-                in
-                let batch = take_batch batch_size [] in
-                pages_fetched := !pages_fetched + List.length batch;
-                let%lwt results =
-                  Lwt_list.map_p
-                    (fun (uri, tok) ->
-                      let%lwt res =
-                        fetch_list_page ~config ~folder_uri:uri
-                          ~continuation_token:tok
-                      in
-                      Lwt.return (uri, res))
-                    batch
-                in
-                let rec process = function
-                  | [] -> drain ()
-                  | (_uri, Error e) :: _ -> Lwt.return (Error e)
-                  | (uri, Ok (page : Core.Object_storage.list_bucket_page))
-                    :: rest ->
-                      objects_acc := List.rev_append page.objects !objects_acc;
-                      List.iter
-                        (fun cp ->
-                          if Core.Analysis_run.is_skipped_dir_prefix cp then ()
-                          else if Core.Analysis_run.is_zarr_prefix cp then
-                            zarr_stores_acc := cp :: !zarr_stores_acc
-                          else Queue.push (uri_of_prefix cp, None) queue)
-                        page.common_prefixes;
-                      (match page.next_continuation_token with
-                      | Some tok when tok <> "" ->
-                          Queue.push (uri, Some tok) queue
-                      | _ -> ());
-                      process rest
-                in
-                process results
-          in
-          drain ())
+      | Error msg -> Error (`Bad_Request msg)
+      | Ok (bucket, _) -> Ok (scheme, bucket, trimmed))
+
+let fetch_list_page ~config ~folder_uri ~continuation_token =
+  let* list_url =
+    Core.Object_storage.sign_list_objects_url ~config ~folder_uri ~delimiter:"/"
+      ?continuation_token ~now:(Unix.time ()) ~expires_in:300 ()
+    |> Result.map_error (fun msg -> `Bad_Request msg)
+    |> Lwt.return
+  in
+  let* status, body =
+    Http_client.get_string list_url
+    |> Lwt_result.map_error (fun msg -> `Bad_Request msg)
+  in
+  if status <> 200 then
+    Lwt_result.fail
+      (`Bad_Request
+         (Printf.sprintf
+            "Bucket listing returned HTTP %d (verify folder URI and storage \
+             credentials)"
+            status))
+  else Lwt_result.return (Core.Object_storage.parse_list_bucket_xml body)
+
+let take_queue_batch queue max_n =
+  let rec loop n acc =
+    if n <= 0 || Queue.is_empty queue then List.rev acc
+    else loop (n - 1) (Queue.pop queue :: acc)
+  in
+  loop max_n []
+
+let ingest_list_page state uri (page : Core.Object_storage.list_bucket_page) =
+  state.objects <- List.rev_append page.objects state.objects;
+  List.iter
+    (fun cp ->
+      if Core.Analysis_run.is_skipped_dir_prefix cp then ()
+      else if Core.Analysis_run.is_zarr_prefix cp then
+        state.zarr_stores <- cp :: state.zarr_stores
+      else Queue.push (state.uri_of_prefix cp, None) state.queue)
+    page.common_prefixes;
+  match page.next_continuation_token with
+  | Some tok when tok <> "" -> Queue.push (uri, Some tok) state.queue
+  | _ -> ()
+
+let ingest_batch_results state results =
+  List.fold_left
+    (fun acc (uri, res) ->
+      match (acc, res) with
+      | (Error _ as e), _ -> e
+      | Ok (), Error e -> Error e
+      | Ok (), Ok page ->
+          ingest_list_page state uri page;
+          Ok ())
+    (Ok ()) results
+
+let discover_bucket_folder ~config ~folder_uri =
+  let* scheme, bucket, trimmed =
+    Lwt.return (parse_sync_bucket_root folder_uri)
+  in
+  let queue = Queue.create () in
+  Queue.push (trimmed, None) queue;
+  let state =
+    {
+      uri_of_prefix = (fun cp -> Printf.sprintf "%s://%s/%s" scheme bucket cp);
+      queue;
+      pages_fetched = 0;
+      objects = [];
+      zarr_stores = [];
+    }
+  in
+  let rec drain () =
+    if Queue.is_empty state.queue then
+      Lwt_result.return (List.rev state.objects, List.rev state.zarr_stores)
+    else
+      let remaining = max_list_pages - state.pages_fetched in
+      if remaining <= 0 then
+        Lwt_result.fail
+          (`Bad_Request
+             (Printf.sprintf
+                "Bucket folder exceeds sync listing limit (%d pages); narrow \
+                 storage_base_uri to a specific deliverables subfolder"
+                max_list_pages))
+      else
+        let batch =
+          take_queue_batch state.queue
+            (min max_concurrent_list_requests remaining)
+        in
+        state.pages_fetched <- state.pages_fetched + List.length batch;
+        let%lwt results =
+          Lwt_list.map_p
+            (fun (uri, tok) ->
+              let%lwt res =
+                fetch_list_page ~config ~folder_uri:uri ~continuation_token:tok
+              in
+              Lwt.return (uri, res))
+            batch
+        in
+        let* () = Lwt.return (ingest_batch_results state results) in
+        drain ()
+  in
+  drain ()
 
 let sync_analysis_run_handler request =
   let result =
