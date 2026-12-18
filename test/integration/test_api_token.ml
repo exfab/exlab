@@ -3,6 +3,15 @@
 open Lwt.Syntax
 open Yojson.Safe.Util
 
+let gen_random_token () =
+  let raw_32 =
+    let ic = open_in_bin "/dev/urandom" in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr ic)
+      (fun () -> really_input_string ic 32)
+  in
+  Result.get_ok (Exlab_core.Api_token.generate ~random_bytes:raw_32)
+
 let bearer_request ~method_ ~path ?body token =
   let headers =
     ("Authorization", "Bearer " ^ token)
@@ -342,21 +351,13 @@ let test_list_revoke_expiry_and_fail_closed _switch () =
   (* Expired token returns 401 *)
   let alice_user_id = alice_tok1_json |> member "user_id" |> to_int in
   let now = Unix.time () in
-  let raw_32 =
-    let ic = open_in_bin "/dev/urandom" in
-    Fun.protect
-      ~finally:(fun () -> close_in_noerr ic)
-      (fun () -> really_input_string ic 32)
-  in
-  let expired_pt, expired_prefix, expired_hash =
-    Result.get_ok (Exlab_core.Api_token.generate ~random_bytes:raw_32)
-  in
+  let expired_pt, expired_prefix, expired_hash = gen_random_token () in
   let exp_created =
     Lwt_main.run
       (Exlab_storage.Api_token.create ~user_id:alice_user_id ~name:"Expired PAT"
          ~token_prefix:expired_prefix ~token_hash:expired_hash
          ~scopes:[ Exlab_core.Api_token.Read ]
-         ~expires_at:(Some (now -. 10.0))
+         ~expires_at:(Some (now -. 1.0))
          ~now:(now -. 100.0))
   in
   (match exp_created with
@@ -383,6 +384,50 @@ let test_list_revoke_expiry_and_fail_closed _switch () =
     (Dream.status res_fail_closed |> Dream.status_to_int);
   Lwt.return ()
 
+let test_token_timestamp_precision _switch () =
+  let* _email, user_app =
+    Test_utils.create_scoped_user ~prefix:"pat_prec" ~role_str:"project_user"
+  in
+  let* _, seed_json = mint_token ~app:user_app ~name:"Seed" () in
+  let user_id = seed_json |> member "user_id" |> to_int in
+
+  let now = Unix.time () in
+  let _, prefix_a, hash_a = gen_random_token () in
+  let _, prefix_b, hash_b = gen_random_token () in
+  let exp_a = now +. 3600.0 in
+  let exp_b = now +. 3601.0 in
+
+  let insert_tok name prefix hash exp =
+    match
+      Lwt_main.run
+        (Exlab_storage.Api_token.create ~user_id ~name ~token_prefix:prefix
+           ~token_hash:hash
+           ~scopes:[ Exlab_core.Api_token.Read ]
+           ~expires_at:(Some exp) ~now)
+    with
+    | Ok tok -> tok.uid
+    | Error e -> Alcotest.fail ("Insert failed: " ^ Caqti_error.show e)
+  in
+  let uid_a = insert_tok "Prec A" prefix_a hash_a exp_a in
+  let uid_b = insert_tok "Prec B" prefix_b hash_b exp_b in
+
+  let* list_res =
+    Test_utils.assert_json_get ~handler:user_app ~path:"/api/v1/tokens"
+      ~expected_status:200 "List tokens for precision check"
+  in
+  let* list_body = Dream.body list_res in
+  let tokens = Yojson.Safe.from_string list_body |> member "data" |> to_list in
+  let find_exp uid =
+    List.find (fun t -> t |> member "uid" |> to_string = uid) tokens
+    |> member "expires_at" |> to_float
+  in
+  let stored_a = find_exp uid_a in
+  let stored_b = find_exp uid_b in
+  Alcotest.(check (float 0.01))
+    "Stored expires_at values preserve 1-second resolution" 1.0
+    (stored_b -. stored_a);
+  Lwt.return ()
+
 let suite =
   [
     ( "API Tokens",
@@ -397,5 +442,7 @@ let suite =
         Alcotest_lwt.test_case
           "List, revoke, last_used_at, expiry, and fail-closed Bearer" `Quick
           test_list_revoke_expiry_and_fail_closed;
+        Alcotest_lwt.test_case "Token timestamps preserve sub-minute precision"
+          `Quick test_token_timestamp_precision;
       ] );
   ]

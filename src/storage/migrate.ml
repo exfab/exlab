@@ -1110,6 +1110,23 @@ let m014_api_tokens (module Conn : Caqti_lwt.CONNECTION) =
   Conn.exec m014_create_api_tokens_user_idx ()
 
 (* ========================================================================== *)
+(* MIGRATION V15: DOUBLE PRECISION TIMESTAMPS ON API_TOKENS                   *)
+(* ========================================================================== *)
+
+let m015_alter_api_tokens_timestamps =
+  (unit ->. unit)
+    {|
+      ALTER TABLE api_tokens
+        ALTER COLUMN expires_at TYPE DOUBLE PRECISION,
+        ALTER COLUMN last_used_at TYPE DOUBLE PRECISION,
+        ALTER COLUMN revoked_at TYPE DOUBLE PRECISION,
+        ALTER COLUMN created_at TYPE DOUBLE PRECISION;
+    |}
+
+let m015_api_tokens_double_precision (module Conn : Caqti_lwt.CONNECTION) =
+  Conn.exec m015_alter_api_tokens_timestamps ()
+
+(* ========================================================================== *)
 (* MIGRATION REGISTRY AND RUNNER                                              *)
 (* ========================================================================== *)
 
@@ -1153,6 +1170,11 @@ let migrations =
     };
     { version = 13; name = "sample_storage"; up = m013_sample_storage };
     { version = 14; name = "api_tokens"; up = m014_api_tokens };
+    {
+      version = 15;
+      name = "api_tokens_double_precision";
+      up = m015_api_tokens_double_precision;
+    };
   ]
 
 (** [run ()] executes all pending database schema migrations. *)
