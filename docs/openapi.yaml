@@ -2415,7 +2415,7 @@ paths:
       tags:
         - Analysis Runs
       summary: List analysis run versions for a project
-      description: Retrieves all analysis run versions (v1..vN) for a project, ordered newest version first.
+      description: Retrieves analysis run versions (v1..vN) for a project, ordered newest version first.
       parameters:
         - in: path
           name: identifier
@@ -2423,6 +2423,16 @@ paths:
           schema:
             type: string
           description: The ID, UUID, or Short ID of the project.
+        - in: query
+          name: canonical_only
+          schema:
+            type: boolean
+          description: When true, returns only the canonical (active) run per tool for this project.
+        - in: query
+          name: tool
+          schema:
+            type: string
+          description: Optional case-insensitive filter by `tool_name` (e.g., `PhenoTypic`, `Imager`).
       responses:
         '200':
           description: Project analysis run version history
@@ -2467,7 +2477,7 @@ paths:
       tags:
         - Analysis Runs
       summary: Auto-discover and register an analysis run from a bucket folder URI
-      description: Lists all objects under the given `gs://` or `s3://` deliverables folder using the configured Storage Connection, indexes deliverable files, computes a manifest checksum, parses pipeline configuration & plate media metadata if present, and registers a new canonical analysis run version.
+      description: Walks the given `gs://` or `s3://` deliverables folder using delimiter-aware listing (`delimiter=/`), collapses `*.ome.zarr/` and `*.zarr/` stores without recursing into internal chunks (summarizing >200 stores by parent folder while recording `zarr_stores_count`), skips hidden and VCS/cache directories (`dvc_store/`, `dvc_pointers/`, `__pycache__/`), computes a deterministic manifest checksum, parses pipeline configuration & plate media metadata if present, and registers a new canonical analysis run version.
       parameters:
         - in: path
           name: identifier
@@ -2489,7 +2499,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/AnalysisRun'
         '400':
-          description: Invalid folder URI or storage connection not configured
+          description: Invalid folder URI, storage connection not configured, or bucket exceeds sync listing page limit
         '404':
           description: Project or deliverable files not found in folder
 
@@ -2541,6 +2551,11 @@ paths:
             type: string
           example: MeasureShape_parquet
           description: The artifact key from the run's `artifacts` map.
+        - in: query
+          name: tool
+          schema:
+            type: string
+          description: Optional `tool_name` filter when a project uses multiple analysis tools (e.g., `PhenoTypic`, `Imager`).
         - in: query
           name: redirect
           schema:
@@ -2657,6 +2672,11 @@ paths:
             type: string
           example: MeasureShape_parquet
           description: The artifact key from the run's `artifacts` map.
+        - in: query
+          name: tool
+          schema:
+            type: string
+          description: Optional `tool_name` filter when a project uses multiple analysis tools (e.g., `PhenoTypic`, `Imager`).
         - in: query
           name: redirect
           schema:

@@ -84,9 +84,54 @@ let artifact_key_of_rel_path (rel_path : string) : string =
     rel_path;
   Buffer.contents buf
 
-let has_hidden_segment (rel_path : string) : bool =
-  String.split_on_char '/' rel_path
-  |> List.exists (fun seg -> seg <> "" && seg.[0] = '.')
+let max_inline_zarr_artifacts = 200
+
+let is_zarr_segment (seg : string) : bool =
+  let lower = String.lowercase_ascii seg in
+  String.ends_with ~suffix:".ome.zarr" lower
+  || String.ends_with ~suffix:".zarr" lower
+
+let last_non_empty_segment (path : string) : string option =
+  let trimmed = String_utils.strip_trailing_slashes (String.trim path) in
+  if trimmed = "" then None
+  else
+    match String.rindex_opt trimmed '/' with
+    | None -> Some trimmed
+    | Some i ->
+        let seg = String.sub trimmed (i + 1) (String.length trimmed - i - 1) in
+        if seg = "" then None else Some seg
+
+let is_zarr_prefix (prefix : string) : bool =
+  match last_non_empty_segment prefix with
+  | Some seg -> is_zarr_segment seg
+  | None -> false
+
+let is_skipped_segment (seg : string) : bool =
+  if seg = "" then false
+  else if seg.[0] = '.' then true
+  else
+    match String.lowercase_ascii seg with
+    | "dvc_store" | "dvc_pointers" | "__pycache__" -> true
+    | _ -> false
+
+let is_skipped_dir_prefix (prefix : string) : bool =
+  match last_non_empty_segment prefix with
+  | Some seg -> is_skipped_segment seg
+  | None -> false
+
+let has_skipped_segment (rel_path : string) : bool =
+  String.split_on_char '/' rel_path |> List.exists is_skipped_segment
+
+let zarr_root_of_rel_path (rel_path : string) : string option =
+  let rec loop acc = function
+    | [] -> None
+    | seg :: rest ->
+        let next_acc = seg :: acc in
+        if is_zarr_segment seg then
+          Some (String.concat "/" (List.rev next_acc) ^ "/")
+        else loop next_acc rest
+  in
+  loop [] (String.split_on_char '/' rel_path)
 
 let is_overlay_rel_path (rel_path : string) : bool =
   String.starts_with ~prefix:"overlays/" rel_path
@@ -165,7 +210,7 @@ let parse_metadata_csv_plate_images (csv_str : string) :
 
 let build_manifest_from_objects ~(folder_uri : string)
     ?(tool_name : string option) ?(pipeline_config : Types.json option)
-    ?(metadata_csv : string option)
+    ?(metadata_csv : string option) ?(zarr_stores : string list = [])
     (objects : Object_storage.listed_object list) : discovered_manifest =
   let base_uri = String_utils.strip_trailing_slashes (String.trim folder_uri) in
   let scheme =
@@ -182,8 +227,26 @@ let build_manifest_from_objects ~(folder_uri : string)
   let prefix_len = String.length prefix in
 
   let overlay_set = Hashtbl.create 256 in
+  let zarr_store_set = Hashtbl.create 64 in
   let deliverable_entries = ref [] in
   let saw_phenotypic_marker = ref false in
+
+  let add_zarr_rel rel =
+    let normalized =
+      if String.ends_with ~suffix:"/" rel then rel else rel ^ "/"
+    in
+    if normalized <> "/" && not (has_skipped_segment normalized) then
+      Hashtbl.replace zarr_store_set normalized ()
+  in
+
+  List.iter
+    (fun raw_store ->
+      if String.starts_with ~prefix raw_store then
+        let rel =
+          String.sub raw_store prefix_len (String.length raw_store - prefix_len)
+        in
+        if rel <> "" then add_zarr_rel rel)
+    zarr_stores;
 
   List.iter
     (fun (obj : Object_storage.listed_object) ->
@@ -194,18 +257,27 @@ let build_manifest_from_objects ~(folder_uri : string)
         let rel =
           String.sub obj.key prefix_len (String.length obj.key - prefix_len)
         in
-        if rel <> "" && not (has_hidden_segment rel) then (
-          if rel = "pipeline.json.pht-pipe" || rel = "rembi.yaml" then
-            saw_phenotypic_marker := true;
-          if is_overlay_rel_path rel then Hashtbl.replace overlay_set rel obj
-          else deliverable_entries := (rel, obj) :: !deliverable_entries))
+        if rel <> "" && not (has_skipped_segment rel) then
+          match zarr_root_of_rel_path rel with
+          | Some zroot -> add_zarr_rel zroot
+          | None ->
+              if rel = "pipeline.json.pht-pipe" || rel = "rembi.yaml" then
+                saw_phenotypic_marker := true;
+              if is_overlay_rel_path rel then
+                Hashtbl.replace overlay_set rel obj
+              else deliverable_entries := (rel, obj) :: !deliverable_entries)
     objects;
 
   let sorted_deliverables =
     List.sort (fun (r1, _) (r2, _) -> String.compare r1 r2) !deliverable_entries
   in
+  let sorted_zarr_stores =
+    Hashtbl.fold (fun k () acc -> k :: acc) zarr_store_set []
+    |> List.sort String.compare
+  in
+  let zarr_count = List.length sorted_zarr_stores in
 
-  let artifacts_fields =
+  let regular_artifact_fields =
     List.map
       (fun (rel, _obj) ->
         let full_uri = Printf.sprintf "%s://%s/%s%s" scheme bucket prefix rel in
@@ -213,11 +285,54 @@ let build_manifest_from_objects ~(folder_uri : string)
       sorted_deliverables
   in
 
+  let zarr_artifact_fields =
+    if zarr_count = 0 then []
+    else if zarr_count <= max_inline_zarr_artifacts then
+      List.map
+        (fun rel ->
+          let full_uri =
+            Printf.sprintf "%s://%s/%s%s" scheme bucket prefix rel
+          in
+          let key =
+            artifact_key_of_rel_path (String_utils.strip_trailing_slashes rel)
+          in
+          (key, `String full_uri))
+        sorted_zarr_stores
+    else
+      let parent_set = Hashtbl.create 16 in
+      List.iter
+        (fun rel ->
+          let trimmed = String_utils.strip_trailing_slashes rel in
+          let parent =
+            match String.rindex_opt trimmed '/' with
+            | None -> ""
+            | Some i -> String.sub trimmed 0 i
+          in
+          Hashtbl.replace parent_set parent ())
+        sorted_zarr_stores;
+      Hashtbl.fold (fun p () acc -> p :: acc) parent_set []
+      |> List.sort String.compare
+      |> List.map (fun parent ->
+          if parent = "" then ("zarr_root", `String (base_uri ^ "/"))
+          else
+            let full_uri =
+              Printf.sprintf "%s://%s/%s%s/" scheme bucket prefix parent
+            in
+            (artifact_key_of_rel_path parent, `String full_uri))
+  in
+
+  let artifacts_fields = regular_artifact_fields @ zarr_artifact_fields in
+
   let manifest_hash_input =
-    sorted_deliverables
-    |> List.map (fun (rel, (o : Object_storage.listed_object)) ->
-        Printf.sprintf "%s:%s" rel o.etag)
-    |> String.concat "\n"
+    let deliverable_lines =
+      sorted_deliverables
+      |> List.map (fun (rel, (o : Object_storage.listed_object)) ->
+          Printf.sprintf "%s:%s" rel o.etag)
+    in
+    let zarr_lines =
+      sorted_zarr_stores |> List.map (fun rel -> "zarr:" ^ rel)
+    in
+    String.concat "\n" (deliverable_lines @ zarr_lines)
   in
   let dataset_checksum =
     "sha256:" ^ Digestif.SHA256.(to_hex (digest_string manifest_hash_input))
@@ -285,6 +400,8 @@ let build_manifest_from_objects ~(folder_uri : string)
     List.filter_map Fun.id
       [
         Some ("artifacts_count", `Int (List.length artifacts_fields));
+        (if zarr_count > 0 then Some ("zarr_stores_count", `Int zarr_count)
+         else None);
         (if plates_count > 0 then Some ("plates_count", `Int plates_count)
          else None);
         (if samples_count > 0 then Some ("samples_count", `Int samples_count)

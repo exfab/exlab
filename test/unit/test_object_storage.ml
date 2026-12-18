@@ -159,6 +159,12 @@ let test_parse_list_bucket_xml () =
           <ETag>"ab12cd34ef56"</ETag>
           <Size>92897974</Size>
         </Contents>
+        <CommonPrefixes>
+          <Prefix>data/UCR-033/deliverables/dvc_store/</Prefix>
+        </CommonPrefixes>
+        <CommonPrefixes>
+          <Prefix>data/UCR-033/deliverables/img_001.ome.zarr/</Prefix>
+        </CommonPrefixes>
       </ListBucketResult>|}
   in
   let page = Object_storage.parse_list_bucket_xml sample_xml in
@@ -172,7 +178,50 @@ let test_parse_list_bucket_xml () =
     "Parses object key" "data/UCR-033/deliverables/measurements.parquet"
     second.key;
   Alcotest.(check string) "Strips quotes from ETag" "ab12cd34ef56" second.etag;
-  Alcotest.(check int) "Parses object size" 92897974 second.size
+  Alcotest.(check int) "Parses object size" 92897974 second.size;
+  Alcotest.(check (list string))
+    "Extracts CommonPrefixes without confusing top-level Prefix"
+    [
+      "data/UCR-033/deliverables/dvc_store/";
+      "data/UCR-033/deliverables/img_001.ome.zarr/";
+    ]
+    page.common_prefixes
+
+let test_sign_list_objects_url_with_delimiter () =
+  let gcs =
+    Stdlib.Result.get_ok
+      (Object_storage.gcs_credentials_of_json_string test_sa_json)
+  in
+  let s3 =
+    Stdlib.Result.get_ok
+      (Object_storage.s3_credentials_of_json
+         (Yojson.Safe.from_string
+            {|{
+              "endpoint_url": "https://minio.local",
+              "region": "us-east-1",
+              "access_key_id": "MINIOKEY123",
+              "secret_access_key": "SUPER_SECRET"
+            }|}))
+  in
+  let config : Object_storage.config = { gcs = Some gcs; s3 = Some s3 } in
+  let gcs_url =
+    Stdlib.Result.get_ok
+      (Object_storage.sign_list_objects_url ~config
+         ~folder_uri:"gs://exfab-data/data/ucr_029" ~delimiter:"/"
+         ~now:1700000000.0 ~expires_in:300 ())
+  in
+  Alcotest.(check bool)
+    "GCS list URL includes delimiter=%2F" true
+    (Re.execp (Re.compile (Re.str "delimiter=%2F")) gcs_url);
+  let s3_url =
+    Stdlib.Result.get_ok
+      (Object_storage.sign_list_objects_url ~config
+         ~folder_uri:"s3://exfab-data/data/ucr_029" ~delimiter:"/"
+         ~now:1700000000.0 ~expires_in:300 ())
+  in
+  Alcotest.(check bool)
+    "S3 list URL includes delimiter=%2F" true
+    (Re.execp (Re.compile (Re.str "delimiter=%2F")) s3_url)
 
 let test_env_config_merging_and_revocation () =
   let gcs =
@@ -236,6 +285,8 @@ let suite =
           test_aes_gcm_encryption_at_rest;
         Alcotest.test_case "Parse ListBucketResult XML" `Quick
           test_parse_list_bucket_xml;
+        Alcotest.test_case "Sign ListObjects URL with delimiter" `Quick
+          test_sign_list_objects_url_with_delimiter;
         Alcotest.test_case "Env config fallback and revocation" `Quick
           test_env_config_merging_and_revocation;
       ] );
