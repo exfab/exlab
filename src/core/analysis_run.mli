@@ -39,10 +39,22 @@ val sign_media_points :
 
 val extract_artifact_uri : artifact_key:string -> Types.json -> string option
 
+val is_zarr_prefix : string -> bool
+(** Returns [true] iff the bucket prefix points to a [.zarr/] or [.ome.zarr/]
+    store directory. *)
+
+val is_skipped_dir_prefix : string -> bool
+(** Returns [true] iff the bucket prefix points to a hidden directory ([.*]) or
+    internal non-deliverable tree ([dvc_store/], [dvc_pointers/],
+    [__pycache__/]). *)
+
+val max_inline_zarr_artifacts : int
+
 val build_manifest_from_objects :
   folder_uri:string ->
   ?tool_name:string ->
   ?pipeline_config:Types.json ->
   ?metadata_csv:string ->
+  ?zarr_stores:string list ->
   Object_storage.listed_object list ->
   discovered_manifest

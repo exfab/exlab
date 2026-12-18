@@ -43,6 +43,7 @@ type listed_object = { key : string; etag : string; size : int }
 
 type list_bucket_page = {
   objects : listed_object list;
+  common_prefixes : string list;
   next_continuation_token : string option;
 }
 [@@deriving show, eq]
@@ -64,6 +65,7 @@ val resolve_download_url :
 val sign_list_objects_url :
   config:config ->
   folder_uri:string ->
+  ?delimiter:string ->
   ?continuation_token:string ->
   now:float ->
   expires_in:int ->

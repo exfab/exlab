@@ -1027,6 +1027,359 @@ let test_encryption_key_decoupled_from_dream_secret _switch () =
       Unix.putenv "DREAM_SECRET" prev_dream;
       Lwt.return ())
 
+(* Minimal local HTTP mock S3 server for testing delimiter-based sync traversal *)
+let with_mock_s3_server ~(respond : string -> int * string) f =
+  let raw_fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.setsockopt raw_fd Unix.SO_REUSEADDR true;
+  Unix.bind raw_fd (Unix.ADDR_INET (Unix.inet_addr_of_string "127.0.0.1", 0));
+  Unix.listen raw_fd 32;
+  let port =
+    match Unix.getsockname raw_fd with
+    | Unix.ADDR_INET (_, p) -> p
+    | _ -> Alcotest.fail "Expected INET socket"
+  in
+  let listen_fd = Lwt_unix.of_unix_file_descr raw_fd in
+  let stopped = ref false in
+  let rec read_until_headers_end fd buf =
+    let chunk = Bytes.create 4096 in
+    let* n = Lwt_unix.read fd chunk 0 4096 in
+    if n = 0 then Lwt.return (Buffer.contents buf)
+    else (
+      Buffer.add_subbytes buf chunk 0 n;
+      let s = Buffer.contents buf in
+      if Re.execp (Re.compile (Re.str "\r\n\r\n")) s then Lwt.return s
+      else read_until_headers_end fd buf)
+  in
+  let rec write_all fd s off len =
+    if len <= 0 then Lwt.return ()
+    else
+      let* n = Lwt_unix.write_string fd s off len in
+      write_all fd s (off + n) (len - n)
+  in
+  let handle_client cfd =
+    Lwt.finalize
+      (fun () ->
+        let* raw_req = read_until_headers_end cfd (Buffer.create 512) in
+        let target =
+          match String.split_on_char '\n' raw_req with
+          | first_line :: _ -> (
+              match String.split_on_char ' ' (String.trim first_line) with
+              | _meth :: tgt :: _ -> tgt
+              | _ -> "/")
+          | [] -> "/"
+        in
+        let status, body = respond target in
+        let status_text = if status = 200 then "OK" else "Error" in
+        let resp =
+          Printf.sprintf
+            "HTTP/1.1 %d %s\r\n\
+             Content-Type: application/xml\r\n\
+             Content-Length: %d\r\n\
+             Connection: close\r\n\
+             \r\n\
+             %s"
+            status status_text (String.length body) body
+        in
+        write_all cfd resp 0 (String.length resp))
+      (fun () ->
+        Lwt.catch (fun () -> Lwt_unix.close cfd) (fun _ -> Lwt.return ()))
+  in
+  let rec accept_loop () =
+    if !stopped then Lwt.return ()
+    else
+      Lwt.catch
+        (fun () ->
+          let* cfd, _ = Lwt_unix.accept listen_fd in
+          Lwt.async (fun () ->
+              Lwt.catch (fun () -> handle_client cfd) (fun _ -> Lwt.return ()));
+          accept_loop ())
+        (fun _ -> Lwt.return ())
+  in
+  let accept_task = accept_loop () in
+  Lwt.async (fun () ->
+      Lwt.catch (fun () -> accept_task) (fun _ -> Lwt.return ()));
+  Fun.protect
+    ~finally:(fun () ->
+      stopped := true;
+      Lwt.cancel accept_task;
+      Lwt_main.run
+        (Lwt.catch
+           (fun () -> Lwt_unix.close listen_fd)
+           (fun _ -> Lwt.return ())))
+    (fun () -> f port)
+
+let extract_query_param target key =
+  match String.index_opt target '?' with
+  | None -> None
+  | Some q_idx ->
+      let q =
+        String.sub target (q_idx + 1) (String.length target - q_idx - 1)
+      in
+      String.split_on_char '&' q
+      |> List.find_map (fun kv ->
+          match String.index_opt kv '=' with
+          | None -> None
+          | Some eq ->
+              let k = String.sub kv 0 eq in
+              if k = key then
+                let v = String.sub kv (eq + 1) (String.length kv - eq - 1) in
+                Some (Uri.pct_decode v)
+              else None)
+
+let test_sync_delimiter_collapses_zarr_and_skips_dvc _switch () =
+  let open Yojson.Safe.Util in
+  let* proj_res =
+    Test_utils.assert_json_post ~handler ~path:"/api/v1/projects"
+      ~body:{|{"name": "Zarr DVC Sync Project", "status": "Active"}|}
+      ~expected_status:201 "Create project for Zarr/DVC sync"
+  in
+  let* proj_str = Dream.body proj_res in
+  let project_short_id =
+    Yojson.Safe.from_string proj_str |> member "short_id" |> to_string
+  in
+  let requested = ref [] in
+  let respond target =
+    let prefix =
+      Option.value ~default:"" (extract_query_param target "prefix")
+    in
+    let delim = extract_query_param target "delimiter" in
+    requested := (prefix, delim) :: !requested;
+    match prefix with
+    | "data/ucr_029/" ->
+        ( 200,
+          {|<?xml version="1.0" encoding="UTF-8"?>
+          <ListBucketResult xmlns="http://doc.s3.amazonaws.com/2006-03-01">
+            <Name>lab-bucket</Name>
+            <Prefix>data/ucr_029/</Prefix>
+            <IsTruncated>false</IsTruncated>
+            <Contents>
+              <Key>data/ucr_029/measurements.parquet</Key>
+              <ETag>"etag_pq"</ETag>
+              <Size>12345</Size>
+            </Contents>
+            <CommonPrefixes><Prefix>data/ucr_029/dvc_store/</Prefix></CommonPrefixes>
+            <CommonPrefixes><Prefix>data/ucr_029/.acr/</Prefix></CommonPrefixes>
+            <CommonPrefixes><Prefix>data/ucr_029/run_01/</Prefix></CommonPrefixes>
+          </ListBucketResult>|}
+        )
+    | "data/ucr_029/run_01/" ->
+        ( 200,
+          {|<?xml version="1.0" encoding="UTF-8"?>
+          <ListBucketResult xmlns="http://doc.s3.amazonaws.com/2006-03-01">
+            <Name>lab-bucket</Name>
+            <Prefix>data/ucr_029/run_01/</Prefix>
+            <IsTruncated>false</IsTruncated>
+            <CommonPrefixes><Prefix>data/ucr_029/run_01/img_01.ome.zarr/</Prefix></CommonPrefixes>
+            <CommonPrefixes><Prefix>data/ucr_029/run_01/img_02.ome.zarr/</Prefix></CommonPrefixes>
+          </ListBucketResult>|}
+        )
+    | _ ->
+        ( 500,
+          Printf.sprintf "<Error>Unexpected recursion into %s</Error>" prefix )
+  in
+  with_mock_s3_server ~respond (fun port ->
+      let endpoint = Printf.sprintf "http://127.0.0.1:%d" port in
+      let* _ =
+        Test_utils.assert_json_put ~handler
+          ~path:"/api/v1/admin/storage-connections"
+          ~body:
+            (Printf.sprintf
+               {|{"s3": {"endpoint_url": %S, "region": "us-east-1", "access_key_id": "AKIA", "secret_access_key": "SECRET"}}|}
+               endpoint)
+          ~expected_status:200 "Configure local mock S3 endpoint"
+      in
+      let sync_path =
+        Printf.sprintf "/api/v1/projects/%s/analysis-runs/sync" project_short_id
+      in
+      let* sync_res =
+        Test_utils.assert_json_post ~handler ~path:sync_path
+          ~body:
+            {|{"storage_base_uri": "s3://lab-bucket/data/ucr_029", "tool_name": "Imager"}|}
+          ~expected_status:201 "Sync Zarr+DVC folder succeeds"
+      in
+      let* sync_body = Dream.body sync_res in
+      let json = Yojson.Safe.from_string sync_body in
+      Alcotest.(check bool)
+        "Every list request passed delimiter=/" true
+        (List.for_all (fun (_, d) -> d = Some "/") !requested);
+      let prefixes_hit = List.map fst !requested in
+      Alcotest.(check bool)
+        "Never recursed into dvc_store, .acr, or *.ome.zarr" false
+        (List.exists
+           (fun p ->
+             Re.execp (Re.compile (Re.str "dvc_store")) p
+             || Re.execp (Re.compile (Re.str ".acr")) p
+             || Re.execp (Re.compile (Re.str ".ome.zarr")) p)
+           prefixes_hit);
+      Alcotest.(check int)
+        "summary_metrics.zarr_stores_count is 2" 2
+        (json |> member "summary_metrics" |> member "zarr_stores_count"
+       |> to_int);
+      let art_uris =
+        json |> member "artifacts" |> to_assoc
+        |> List.map (fun (_, v) -> to_string v)
+      in
+      Alcotest.(check bool)
+        "Artifacts include measurements.parquet" true
+        (List.mem "s3://lab-bucket/data/ucr_029/measurements.parquet" art_uris);
+      Alcotest.(check bool)
+        "Artifacts include collapsed img_01.ome.zarr/" true
+        (List.mem "s3://lab-bucket/data/ucr_029/run_01/img_01.ome.zarr/"
+           art_uris);
+      let* _ =
+        Test_utils.assert_json_put ~handler
+          ~path:"/api/v1/admin/storage-connections" ~body:{|{"clear_s3": true}|}
+          ~expected_status:200 "Clear mock S3 connection"
+      in
+      Lwt.return ())
+
+let test_sync_fails_explicitly_on_pagination_limit _switch () =
+  let open Yojson.Safe.Util in
+  let* proj_res =
+    Test_utils.assert_json_post ~handler ~path:"/api/v1/projects"
+      ~body:{|{"name": "Pagination Limit Project", "status": "Active"}|}
+      ~expected_status:201 "Create project for pagination limit test"
+  in
+  let* proj_str = Dream.body proj_res in
+  let project_short_id =
+    Yojson.Safe.from_string proj_str |> member "short_id" |> to_string
+  in
+  let page_counter = ref 0 in
+  let respond _target =
+    incr page_counter;
+    let n = !page_counter in
+    ( 200,
+      Printf.sprintf
+        {|<?xml version="1.0" encoding="UTF-8"?>
+        <ListBucketResult xmlns="http://doc.s3.amazonaws.com/2006-03-01">
+          <Name>lab-bucket</Name>
+          <Prefix>data/huge/</Prefix>
+          <IsTruncated>true</IsTruncated>
+          <NextContinuationToken>tok_%d</NextContinuationToken>
+          <Contents>
+            <Key>data/huge/file_%04d.parquet</Key>
+            <ETag>"e_%d"</ETag>
+            <Size>100</Size>
+          </Contents>
+        </ListBucketResult>|}
+        n n n )
+  in
+  with_mock_s3_server ~respond (fun port ->
+      let endpoint = Printf.sprintf "http://127.0.0.1:%d" port in
+      let* _ =
+        Test_utils.assert_json_put ~handler
+          ~path:"/api/v1/admin/storage-connections"
+          ~body:
+            (Printf.sprintf
+               {|{"s3": {"endpoint_url": %S, "region": "us-east-1", "access_key_id": "AKIA", "secret_access_key": "SECRET"}}|}
+               endpoint)
+          ~expected_status:200 "Configure mock S3 endpoint for pagination test"
+      in
+      let sync_path =
+        Printf.sprintf "/api/v1/projects/%s/analysis-runs/sync" project_short_id
+      in
+      let* res =
+        Test_utils.assert_json_post ~handler ~path:sync_path
+          ~body:{|{"storage_base_uri": "s3://lab-bucket/data/huge"}|}
+          ~expected_status:400
+          "Sync returns 400 instead of silently truncating at page ceiling"
+      in
+      let* body_str = Dream.body res in
+      let err_msg =
+        Yojson.Safe.from_string body_str |> member "error" |> to_string
+      in
+      Alcotest.(check bool)
+        ("Error message mentions limit/truncat (got: " ^ err_msg ^ ")")
+        true
+        (Re.execp (Re.compile (Re.no_case (Re.str "limit"))) err_msg);
+      let* list_res =
+        Test_utils.assert_json_get ~handler
+          ~path:
+            (Printf.sprintf "/api/v1/projects/%s/analysis-runs" project_short_id)
+          ~expected_status:200 "Check no truncated run was saved"
+      in
+      let* list_body = Dream.body list_res in
+      let count =
+        Yojson.Safe.from_string list_body |> member "count" |> to_int
+      in
+      Alcotest.(check int) "Zero truncated runs committed" 0 count;
+      let* _ =
+        Test_utils.assert_json_put ~handler
+          ~path:"/api/v1/admin/storage-connections" ~body:{|{"clear_s3": true}|}
+          ~expected_status:200 "Clear mock S3 connection"
+      in
+      Lwt.return ())
+
+let test_project_analysis_runs_canonical_only_filter _switch () =
+  let open Yojson.Safe.Util in
+  let* proj_res =
+    Test_utils.assert_json_post ~handler ~path:"/api/v1/projects"
+      ~body:{|{"name": "Canonical Filter Project", "status": "Active"}|}
+      ~expected_status:201 "Create project for canonical_only test"
+  in
+  let* proj_str = Dream.body proj_res in
+  let proj_sid =
+    Yojson.Safe.from_string proj_str |> member "short_id" |> to_string
+  in
+  let runs_path = Printf.sprintf "/api/v1/projects/%s/analysis-runs" proj_sid in
+  let register tool checksum =
+    Test_utils.assert_json_post ~handler ~path:runs_path
+      ~body:
+        (Printf.sprintf
+           {|{"tool_name": %S, "storage_base_uri": "https://example.org/%s", "dataset_checksum": %S, "artifacts": {"a": "https://example.org/a"}}|}
+           tool checksum checksum)
+      ~expected_status:201
+      ("Register " ^ tool ^ " " ^ checksum)
+  in
+  (* Register PhenoTypic v1, PhenoTypic v2 (canonical), and Imager v1 (canonical) *)
+  let* _ = register "PhenoTypic" "sha256:pht1" in
+  let* _ = register "PhenoTypic" "sha256:pht2" in
+  let* _ = register "Imager" "sha256:img1" in
+
+  (* Default (omitted): returns all 3 runs *)
+  let* all_res =
+    Test_utils.assert_json_get ~handler ~path:runs_path ~expected_status:200
+      "GET all project runs"
+  in
+  let* all_str = Dream.body all_res in
+  Alcotest.(check int)
+    "Default returns all 3 versions" 3
+    (Yojson.Safe.from_string all_str |> member "count" |> to_int);
+
+  (* canonical_only=true: returns only the 2 canonical runs *)
+  let* canon_res =
+    Test_utils.assert_json_get ~handler
+      ~path:(runs_path ^ "?canonical_only=true")
+      ~expected_status:200 "GET canonical_only project runs"
+  in
+  let* canon_str = Dream.body canon_res in
+  let canon_json = Yojson.Safe.from_string canon_str in
+  Alcotest.(check int)
+    "canonical_only=true returns only 2 canonical runs" 2
+    (canon_json |> member "count" |> to_int);
+  let canon_list = canon_json |> member "data" |> to_list in
+  Alcotest.(check bool)
+    "Every returned run has is_canonical = true" true
+    (List.for_all (fun r -> r |> member "is_canonical" |> to_bool) canon_list);
+
+  (* canonical_only=true&tool=PhenoTypic: returns only PhenoTypic v2 *)
+  let* tool_res =
+    Test_utils.assert_json_get ~handler
+      ~path:(runs_path ^ "?canonical_only=true&tool=PhenoTypic")
+      ~expected_status:200 "GET canonical_only + tool project runs"
+  in
+  let* tool_str = Dream.body tool_res in
+  let tool_json = Yojson.Safe.from_string tool_str in
+  Alcotest.(check int)
+    "canonical_only=true&tool=PhenoTypic returns 1 run" 1
+    (tool_json |> member "count" |> to_int);
+  let v_num =
+    tool_json |> member "data" |> to_list |> List.hd |> member "version_number"
+    |> to_int
+  in
+  Alcotest.(check int) "Returned PhenoTypic run is v2" 2 v_num;
+  Lwt.return ()
+
 let suite =
   [
     ( "Analysis Runs API",
@@ -1060,5 +1413,14 @@ let suite =
         Alcotest_lwt.test_case
           "EXLAB_ENCRYPTION_KEY is decoupled from DREAM_SECRET" `Quick
           test_encryption_key_decoupled_from_dream_secret;
+        Alcotest_lwt.test_case
+          "Sync uses delimiter traversal to collapse Zarr and skip DVC" `Quick
+          test_sync_delimiter_collapses_zarr_and_skips_dvc;
+        Alcotest_lwt.test_case
+          "Sync fails explicitly instead of silently truncating at page limit"
+          `Quick test_sync_fails_explicitly_on_pagination_limit;
+        Alcotest_lwt.test_case
+          "Per-project analysis-runs supports canonical_only filter" `Quick
+          test_project_analysis_runs_canonical_only_filter;
       ] );
   ]

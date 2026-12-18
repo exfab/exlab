@@ -25,6 +25,7 @@ type listed_object = { key : string; etag : string; size : int }
 
 type list_bucket_page = {
   objects : listed_object list;
+  common_prefixes : string list;
   next_continuation_token : string option;
 }
 [@@deriving show, eq]
@@ -344,17 +345,22 @@ let resolve_download_url ~(config : config) ~(uri : string) ~(now : float)
     Error "Unsupported storage URI scheme (expected https://, gs://, or s3://)"
 
 let sign_list_objects_url ~(config : config) ~(folder_uri : string)
-    ?(continuation_token : string option) ~(now : float) ~(expires_in : int) ()
-    : (string, string) result =
+    ?(delimiter : string option) ?(continuation_token : string option)
+    ~(now : float) ~(expires_in : int) () : (string, string) result =
   let trimmed = String.trim folder_uri in
   let ensure_slash s = if String.ends_with ~suffix:"/" s then s else s ^ "/" in
   let list_query_params ~prefix =
     let base =
       [ ("list-type", "2"); ("max-keys", "1000"); ("prefix", prefix) ]
     in
+    let with_delim =
+      match delimiter with
+      | Some d when d <> "" -> ("delimiter", d) :: base
+      | _ -> base
+    in
     match continuation_token with
-    | Some tok when tok <> "" -> ("continuation-token", tok) :: base
-    | _ -> base
+    | Some tok when tok <> "" -> ("continuation-token", tok) :: with_delim
+    | _ -> with_delim
   in
   if String.starts_with ~prefix:"gs://" trimmed then
     match (config.gcs, parse_bucket_uri ~scheme:"gs" trimmed) with
@@ -405,7 +411,9 @@ let parse_list_bucket_xml (xml_str : string) : list_bucket_page =
   let cur_key = ref "" in
   let cur_etag = ref "" in
   let cur_size = ref 0 in
+  let cur_common_prefix = ref "" in
   let objects = ref [] in
+  let common_prefixes = ref [] in
 
   List.iter
     (function
@@ -416,6 +424,7 @@ let parse_list_bucket_xml (xml_str : string) : list_bucket_page =
             cur_key := "";
             cur_etag := "";
             cur_size := 0)
+          else if local_name = "CommonPrefixes" then cur_common_prefix := ""
       | `End_element -> (
           match !stack with
           | "Contents" :: rest ->
@@ -429,6 +438,11 @@ let parse_list_bucket_xml (xml_str : string) : list_bucket_page =
                     size = !cur_size;
                   }
                   :: !objects
+          | "Prefix" :: "CommonPrefixes" :: rest ->
+              stack := "CommonPrefixes" :: rest;
+              if !cur_common_prefix <> "" then (
+                common_prefixes := !cur_common_prefix :: !common_prefixes;
+                cur_common_prefix := "")
           | _ :: rest -> stack := rest
           | [] -> ())
       | `Text strs -> (
@@ -446,11 +460,14 @@ let parse_list_bucket_xml (xml_str : string) : list_bucket_page =
               match String_utils.to_int_option txt with
               | Some n -> cur_size := n
               | None -> ())
+          | "Prefix" :: "CommonPrefixes" :: _ ->
+              cur_common_prefix := !cur_common_prefix ^ txt
           | _ -> ())
       | _ -> ())
     signals;
   {
     objects = List.rev !objects;
+    common_prefixes = List.rev !common_prefixes;
     next_continuation_token = (if !is_truncated then !next_token else None);
   }
 
