@@ -2,6 +2,7 @@
     authorization combinators. *)
 
 val auth_required : Dream.middleware
+val session_required : Dream.middleware
 val role_required : Exlab_core.Types.user_role list -> Dream.middleware
 
 val check_project_access :

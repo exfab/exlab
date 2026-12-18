@@ -29,6 +29,7 @@
   test_api_analysis_runs
   test_api_storage
   test_api_analytics
+  test_api_token
   test_db_cleanup)
  (libraries
   exlab.core

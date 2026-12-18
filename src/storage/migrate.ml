@@ -1080,6 +1080,36 @@ let m013_sample_storage (module Conn : Caqti_lwt.CONNECTION) =
   Conn.exec m013_seed_storage_unit_templates ()
 
 (* ========================================================================== *)
+(* MIGRATION V14: REVOCABLE PERSONAL ACCESS TOKENS                            *)
+(* ========================================================================== *)
+
+let m014_create_api_tokens_table =
+  (unit ->. unit)
+    {|
+      CREATE TABLE IF NOT EXISTS api_tokens (
+          id SERIAL PRIMARY KEY,
+          uid TEXT NOT NULL UNIQUE,
+          user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          token_prefix TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          scopes JSONB NOT NULL DEFAULT '["read"]'::jsonb,
+          expires_at REAL,
+          last_used_at REAL,
+          revoked_at REAL,
+          created_at REAL NOT NULL
+      );
+    |}
+
+let m014_create_api_tokens_user_idx =
+  (unit ->. unit)
+    "CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens (user_id);"
+
+let m014_api_tokens (module Conn : Caqti_lwt.CONNECTION) =
+  let* () = Conn.exec m014_create_api_tokens_table () in
+  Conn.exec m014_create_api_tokens_user_idx ()
+
+(* ========================================================================== *)
 (* MIGRATION REGISTRY AND RUNNER                                              *)
 (* ========================================================================== *)
 
@@ -1122,6 +1152,7 @@ let migrations =
       up = m012_strain_classification;
     };
     { version = 13; name = "sample_storage"; up = m013_sample_storage };
+    { version = 14; name = "api_tokens"; up = m014_api_tokens };
   ]
 
 (** [run ()] executes all pending database schema migrations. *)

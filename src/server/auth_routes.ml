@@ -118,5 +118,6 @@ let protected_routes =
   [
     Dream.post "/api/v1/logout" logout_handler;
     Dream.get "/api/v1/me" me_handler;
-    Dream.put "/api/v1/me/password" update_password_handler;
+    Dream.put "/api/v1/me/password"
+      (Auth.session_required update_password_handler);
   ]

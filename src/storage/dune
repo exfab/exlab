@@ -27,6 +27,7 @@
   storage_unit
   storage_location
   analytics
+  api_token
   seed)
  (libraries
   exlab.core

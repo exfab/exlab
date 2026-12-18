@@ -857,3 +857,76 @@ module PhysicalStorage = struct
   }
   [@@deriving yojson]
 end
+
+(** {1 ApiToken}
+    DTOs for Personal Access Token operations. *)
+module ApiToken = struct
+  type create = {
+    name : string;
+    scopes : string list option; [@default None]
+    expires_in_days : int option; [@default None]
+  }
+  [@@deriving yojson]
+
+  type safe_token = {
+    id : int;
+    uid : string;
+    user_id : int;
+    name : string;
+    token_prefix : string;
+    scopes : Exlab_core.Api_token.scope list;
+    expires_at : float option; [@yojson.option]
+    last_used_at : float option; [@yojson.option]
+    revoked_at : float option; [@yojson.option]
+    created_at : float;
+  }
+  [@@deriving yojson]
+
+  let to_safe_token (t : Exlab_core.Api_token.t) : safe_token =
+    {
+      id = t.id;
+      uid = t.uid;
+      user_id = t.user_id;
+      name = t.name;
+      token_prefix = t.token_prefix;
+      scopes = t.scopes;
+      expires_at = t.expires_at;
+      last_used_at = t.last_used_at;
+      revoked_at = t.revoked_at;
+      created_at = t.created_at;
+    }
+
+  type created_response = {
+    id : int;
+    uid : string;
+    user_id : int;
+    name : string;
+    token_prefix : string;
+    scopes : Exlab_core.Api_token.scope list;
+    expires_at : float option; [@yojson.option]
+    last_used_at : float option; [@yojson.option]
+    revoked_at : float option; [@yojson.option]
+    created_at : float;
+    plaintext_token : string;
+  }
+  [@@deriving yojson]
+
+  let to_created_response ~plaintext_token (t : Exlab_core.Api_token.t) :
+      created_response =
+    {
+      id = t.id;
+      uid = t.uid;
+      user_id = t.user_id;
+      name = t.name;
+      token_prefix = t.token_prefix;
+      scopes = t.scopes;
+      expires_at = t.expires_at;
+      last_used_at = t.last_used_at;
+      revoked_at = t.revoked_at;
+      created_at = t.created_at;
+      plaintext_token;
+    }
+
+  type list_response = { data : safe_token list; count : int }
+  [@@deriving yojson]
+end
